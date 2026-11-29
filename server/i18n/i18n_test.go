@@ -45,4 +45,3 @@ func TestKeyParity(t *testing.T) {
 		assert.True(t, ok, "key %s in zh-TW.json should exist in en.json", k)
 	}
 }
-

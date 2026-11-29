@@ -12,15 +12,18 @@ import (
 type Configuration struct {
 	EnableBlocker        bool   `json:"EnableBlocker"`
 	FilterMode           string `json:"FilterMode"`
+	EnableDeepInspection bool   `json:"EnableDeepInspection"`
+	BlockExecutables     bool   `json:"BlockExecutables"`
+	BlockScripts         bool   `json:"BlockScripts"`
+	BlockOfficeMacros    bool   `json:"BlockOfficeMacros"`
+	BlockHTML            bool   `json:"BlockHTML"`
+	BlockArchives        bool   `json:"BlockArchives"`
+	InspectZipArchives   bool   `json:"InspectZipArchives"`
 	BlockedExtensions    string `json:"BlockedExtensions"`
 	AllowedExtensions    string `json:"AllowedExtensions"`
-	BlockedMimeTypes     string `json:"BlockedMimeTypes"`
-	EnableDeepInspection bool   `json:"EnableDeepInspection"`
-	InspectZipArchives   bool   `json:"InspectZipArchives"`
 	AllowSystemAdmins    bool   `json:"AllowSystemAdmins"`
 	ExemptChannelIDs     string `json:"ExemptChannelIDs"`
 	CustomRejectMessage  string `json:"CustomRejectMessage"`
-	AlertChannelID       string `json:"AlertChannelID"`
 }
 
 // Clone creates a shallow copy of the configuration.
@@ -38,11 +41,15 @@ func (p *Plugin) getConfiguration() *Configuration {
 		return &Configuration{
 			EnableBlocker:        true,
 			FilterMode:           "blacklist",
-			BlockedExtensions:    "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk",
-			AllowedExtensions:    "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
-			BlockedMimeTypes:     "application/x-msdownload, application/x-sh, application/x-bat, application/x-executable",
-			EnableDeepInspection: true,
+			EnableDeepInspection: false,
+			BlockExecutables:     true,
+			BlockScripts:         true,
+			BlockOfficeMacros:    true,
+			BlockHTML:            true,
+			BlockArchives:        true,
 			InspectZipArchives:   true,
+			BlockedExtensions:    "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm",
+			AllowedExtensions:    "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
 			AllowSystemAdmins:    true,
 			CustomRejectMessage:  "",
 		}
@@ -86,10 +93,28 @@ func (p *Plugin) BuildCheckConfig() filter.CheckConfig {
 		Mode:                 mode,
 		BlockedExtensions:    parseSet(config.BlockedExtensions),
 		AllowedExtensions:    parseSet(config.AllowedExtensions),
-		BlockedMimeTypes:     parseSlice(config.BlockedMimeTypes),
 		EnableDeepInspection: config.EnableDeepInspection,
 		InspectZipArchives:   config.InspectZipArchives,
+		Formats: filter.FormatChecks{
+			Executable:  config.BlockExecutables,
+			Script:      config.BlockScripts,
+			OfficeMacro: config.BlockOfficeMacros,
+			HTML:        config.BlockHTML,
+			Archive:     config.BlockArchives,
+		},
 	}
+}
+
+// maxFileSize returns the server's MaxFileSize (the upload size limit), which
+// the ZIP size cap and the decompression budget fall back to. It falls back
+// to DefaultMaxFileSize when the server config is unavailable.
+func (p *Plugin) maxFileSize() int64 {
+	if p.API != nil {
+		if cfg := p.API.GetConfig(); cfg != nil && cfg.FileSettings.MaxFileSize != nil && *cfg.FileSettings.MaxFileSize > 0 {
+			return *cfg.FileSettings.MaxFileSize
+		}
+	}
+	return filter.DefaultMaxFileSize
 }
 
 // GetExemptChannelIDs returns a set of exempt channel IDs.
@@ -134,15 +159,4 @@ func parseRawSet(commaSeparated string) map[string]struct{} {
 		}
 	}
 	return set
-}
-
-func parseSlice(commaSeparated string) []string {
-	var items []string
-	for _, item := range strings.Split(commaSeparated, ",") {
-		clean := strings.TrimSpace(item)
-		if clean != "" {
-			items = append(items, clean)
-		}
-	}
-	return items
 }

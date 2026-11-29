@@ -23,17 +23,31 @@ func getCommand() *model.Command {
 	}
 }
 
-// ExecuteCommand handles slash command executions for /fileblocker
+// ExecuteCommand handles slash command executions for /fileblocker.
+// Admin-only: status dumps the security policy and test is a bypass oracle,
+// so neither is available to regular users. An unresolvable caller (no API,
+// GetUser error) is denied, not treated as an admin.
 func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
 	if args == nil {
 		return nil, nil
 	}
 
 	locale := "en"
+	isAdmin := false
 	if args.UserId != "" && p.API != nil {
-		if user, err := p.API.GetUser(args.UserId); err == nil && user != nil && user.Locale != "" {
-			locale = user.Locale
+		if user, err := p.API.GetUser(args.UserId); err == nil && user != nil {
+			if user.Locale != "" {
+				locale = user.Locale
+			}
+			isAdmin = user.IsInRole(model.SystemAdminRoleId)
 		}
+	}
+
+	if !isAdmin {
+		return &model.CommandResponse{
+			ResponseType: model.CommandResponseTypeEphemeral,
+			Text:         i18n.T(locale, "cmd.not_permitted"),
+		}, nil
 	}
 
 	raw := strings.TrimSpace(args.Command)
@@ -98,6 +112,31 @@ func (p *Plugin) handleCommandStatus(locale string) *model.CommandResponse {
 		adminExempt = i18n.T(locale, "cmd.status_admin_yes")
 	}
 
+	formatsText := i18n.T(locale, "cmd.status_deep_off")
+	if config.EnableDeepInspection {
+		var enabled []string
+		if config.BlockExecutables {
+			enabled = append(enabled, i18n.T(locale, "cmd.format_executable"))
+		}
+		if config.BlockScripts {
+			enabled = append(enabled, i18n.T(locale, "cmd.format_script"))
+		}
+		if config.BlockOfficeMacros {
+			enabled = append(enabled, i18n.T(locale, "cmd.format_macro"))
+		}
+		if config.BlockHTML {
+			enabled = append(enabled, i18n.T(locale, "cmd.format_html"))
+		}
+		if config.BlockArchives {
+			enabled = append(enabled, i18n.T(locale, "cmd.format_archive"))
+		}
+		if len(enabled) == 0 {
+			formatsText = i18n.T(locale, "cmd.formats_none")
+		} else {
+			formatsText = strings.Join(enabled, ", ")
+		}
+	}
+
 	title := i18n.T(locale, "cmd.status_title")
 
 	msg := fmt.Sprintf(
@@ -108,9 +147,9 @@ func (p *Plugin) handleCommandStatus(locale string) *model.CommandResponse {
 		i18n.T(locale, "cmd.label_blocked", map[string]string{"value": config.BlockedExtensions}),
 		i18n.T(locale, "cmd.label_allowed", map[string]string{"value": config.AllowedExtensions}),
 		i18n.T(locale, "cmd.label_deep", map[string]string{"value": deepText}),
+		i18n.T(locale, "cmd.label_formats", map[string]string{"value": formatsText}),
 		i18n.T(locale, "cmd.label_zip", map[string]string{"value": zipText}),
 		i18n.T(locale, "cmd.label_admin", map[string]string{"value": adminExempt}),
-		i18n.T(locale, "cmd.label_alert_channel", map[string]string{"value": config.AlertChannelID}),
 	)
 
 	return &model.CommandResponse{
@@ -121,7 +160,7 @@ func (p *Plugin) handleCommandStatus(locale string) *model.CommandResponse {
 
 func (p *Plugin) handleCommandTest(filename, locale string) *model.CommandResponse {
 	cfg := p.BuildCheckConfig()
-	result := filter.ValidateFile(filename, "", nil, cfg, nil)
+	result := filter.ValidateFile(filename, nil, cfg, nil)
 
 	var text string
 	if result.Allowed {
