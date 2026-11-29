@@ -151,7 +151,7 @@ func TestReadInspectionContent(t *testing.T) {
 	assert.Equal(t, int64(len(zipBytes)), readBytes)
 
 	// ZIP detected by case-insensitive extension.
-	content, zipBuffer, tooLarge, _ = readInspectionContent(bytes.NewReader(zipBytes), &model.FileInfo{Name: "ARCHIVE.ZIP", Size: int64(len(zipBytes))}, cfg, capSize)
+	_, zipBuffer, tooLarge, _ = readInspectionContent(bytes.NewReader(zipBytes), &model.FileInfo{Name: "ARCHIVE.ZIP", Size: int64(len(zipBytes))}, cfg, capSize)
 	assert.False(t, tooLarge)
 	assert.Equal(t, zipBytes, zipBuffer)
 
@@ -174,7 +174,7 @@ func TestReadInspectionContent(t *testing.T) {
 
 	// info.Size is ignored: a small archive whose FileInfo claims 11 MB is
 	// NOT too large. Only actually-read bytes count (GCS reports -1).
-	content, zipBuffer, tooLarge, readBytes = readInspectionContent(bytes.NewReader(zipBytes), &model.FileInfo{Name: "archive.zip", Size: 11 << 20}, cfg, capSize)
+	_, zipBuffer, tooLarge, readBytes = readInspectionContent(bytes.NewReader(zipBytes), &model.FileInfo{Name: "archive.zip", Size: 11 << 20}, cfg, capSize)
 	assert.False(t, tooLarge)
 	assert.Equal(t, zipBytes, zipBuffer)
 	assert.Equal(t, int64(len(zipBytes)), readBytes)

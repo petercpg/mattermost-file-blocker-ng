@@ -223,7 +223,7 @@ func readZipEntry(file *zip.File, budget *zipInspectBudget) ([]byte, zipEntryRea
 	if err != nil {
 		return nil, entryUnreadable
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 
 	limit := int64(maxZipEntrySniffBytes)
 	if budget.remaining < limit {
