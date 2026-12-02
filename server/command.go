@@ -66,7 +66,7 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 
 	switch subcommand {
 	case "status":
-		return p.handleCommandStatus(locale), nil
+		return p.handleCommandStatus(args.ChannelId, locale), nil
 	case "test":
 		if len(fields) < 3 {
 			return &model.CommandResponse{
@@ -83,7 +83,7 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 	}
 }
 
-func (p *Plugin) handleCommandStatus(locale string) *model.CommandResponse {
+func (p *Plugin) handleCommandStatus(channelID, locale string) *model.CommandResponse {
 	config := p.getConfiguration()
 	cfg := p.BuildCheckConfig()
 
@@ -95,6 +95,21 @@ func (p *Plugin) handleCommandStatus(locale string) *model.CommandResponse {
 	modeText := i18n.T(locale, "cmd.status_mode_blacklist")
 	if cfg.Mode == filter.ModeWhitelist {
 		modeText = i18n.T(locale, "cmd.status_mode_whitelist")
+	}
+
+	// Effective extension rule for this channel: a channel exemption wins
+	// over a channel rule, which wins over the global rules.
+	ruleSource := i18n.T(locale, "cmd.source_global", map[string]string{"mode": modeText})
+	if channelID != "" {
+		if _, exempt := p.GetExemptChannelIDs()[channelID]; exempt {
+			ruleSource = i18n.T(locale, "cmd.source_exempt")
+		} else if rule, ok := p.channelRuleFor(channelID); ok {
+			ruleModeText := i18n.T(locale, "cmd.status_mode_blacklist")
+			if rule.Mode == filter.ModeWhitelist {
+				ruleModeText = i18n.T(locale, "cmd.status_mode_whitelist")
+			}
+			ruleSource = i18n.T(locale, "cmd.source_channel", map[string]string{"mode": ruleModeText})
+		}
 	}
 
 	deepText := i18n.T(locale, "cmd.status_deep_off")
@@ -140,7 +155,7 @@ func (p *Plugin) handleCommandStatus(locale string) *model.CommandResponse {
 	title := i18n.T(locale, "cmd.status_title")
 
 	msg := fmt.Sprintf(
-		"%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n",
+		"%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n",
 		title,
 		i18n.T(locale, "cmd.label_status", map[string]string{"value": status}),
 		i18n.T(locale, "cmd.label_mode", map[string]string{"value": modeText}),
@@ -150,6 +165,8 @@ func (p *Plugin) handleCommandStatus(locale string) *model.CommandResponse {
 		i18n.T(locale, "cmd.label_formats", map[string]string{"value": formatsText}),
 		i18n.T(locale, "cmd.label_zip", map[string]string{"value": zipText}),
 		i18n.T(locale, "cmd.label_admin", map[string]string{"value": adminExempt}),
+		i18n.T(locale, "cmd.label_channel_id", map[string]string{"value": channelID}),
+		i18n.T(locale, "cmd.label_rule_source", map[string]string{"value": ruleSource}),
 	)
 
 	return &model.CommandResponse{
@@ -166,7 +183,7 @@ func (p *Plugin) handleCommandTest(filename, locale string) *model.CommandRespon
 	if result.Allowed {
 		title := i18n.T(locale, "cmd.test_allowed_title")
 		desc := i18n.T(locale, "cmd.test_allowed_desc", map[string]string{"filename": filename})
-		text = fmt.Sprintf("%s\n%s", title, desc)
+		text = fmt.Sprintf("%s\n%s\n%s", title, desc, i18n.T(locale, "cmd.test_global_only"))
 	} else {
 		title := i18n.T(locale, "cmd.test_blocked_title")
 		reason := result.Reason
@@ -174,11 +191,12 @@ func (p *Plugin) handleCommandTest(filename, locale string) *model.CommandRespon
 			reason = i18n.T(locale, result.ReasonKey, result.ReasonArgs)
 		}
 		text = fmt.Sprintf(
-			"%s\n%s\n%s\n%s\n",
+			"%s\n%s\n%s\n%s\n%s\n",
 			title,
 			i18n.T(locale, "cmd.label_filename", map[string]string{"value": filename}),
 			i18n.T(locale, "cmd.label_violation", map[string]string{"value": result.Violation}),
 			i18n.T(locale, "cmd.label_reason", map[string]string{"value": reason}),
+			i18n.T(locale, "cmd.test_global_only"),
 		)
 	}
 

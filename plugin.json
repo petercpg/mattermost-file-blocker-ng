@@ -119,6 +119,14 @@
         "default": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip"
       },
       {
+        "key": "ChannelRules",
+        "display_name": "Per-Channel Extension Rules:",
+        "type": "longtext",
+        "help_text": "JSON object mapping a channel ID to that channel's own extension rule, e.g. {\"<channel-id>\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}. A channel rule replaces the global mode and extension list for that channel entirely; it does not inherit the global list. Channels not listed keep using the global rules. Find a channel's ID with /fileblocker status inside that channel. A broken entry is ignored and that channel falls back to the global rules; if the whole JSON is broken, all channel rules are ignored. Problems are logged as warnings.",
+        "placeholder": "{\"channel-id\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}",
+        "default": ""
+      },
+      {
         "key": "AllowSystemAdmins",
         "display_name": "Exempt System Administrators:",
         "type": "bool",
