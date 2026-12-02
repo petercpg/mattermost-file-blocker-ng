@@ -27,8 +27,12 @@ func TestBuildCheckConfig(t *testing.T) {
 		EnableBlocker:        true,
 		FilterMode:           "blacklist",
 		BlockedExtensions:    "exe, bat, sh",
-		BlockedMimeTypes:     "application/x-msdownload",
 		EnableDeepInspection: true,
+		BlockExecutables:     true,
+		BlockScripts:         true,
+		BlockOfficeMacros:    true,
+		BlockHTML:            true,
+		BlockArchives:        true,
 		InspectZipArchives:   true,
 	})
 
@@ -38,7 +42,36 @@ func TestBuildCheckConfig(t *testing.T) {
 	assert.Contains(t, cfg.BlockedExtensions, "exe")
 	assert.Contains(t, cfg.BlockedExtensions, "bat")
 	assert.Contains(t, cfg.BlockedExtensions, "sh")
-	assert.Contains(t, cfg.BlockedMimeTypes, "application/x-msdownload")
 	assert.True(t, cfg.EnableDeepInspection)
+	assert.True(t, cfg.Formats.Executable)
+	assert.True(t, cfg.Formats.Script)
+	assert.True(t, cfg.Formats.OfficeMacro)
+	assert.True(t, cfg.Formats.HTML)
+	assert.True(t, cfg.Formats.Archive)
 	assert.True(t, cfg.InspectZipArchives)
+}
+
+func TestDefaultConfiguration(t *testing.T) {
+	// v2 defaults: smart detection off, and msi/iso/img/svg are no longer
+	// in the default denylist.
+	p := &Plugin{}
+	cfg := p.getConfiguration()
+	assert.True(t, cfg.EnableBlocker)
+	assert.False(t, cfg.EnableDeepInspection)
+	assert.True(t, cfg.BlockExecutables)
+	assert.True(t, cfg.BlockScripts)
+	assert.True(t, cfg.BlockOfficeMacros)
+	assert.True(t, cfg.BlockHTML)
+	assert.True(t, cfg.BlockArchives)
+	assert.True(t, cfg.InspectZipArchives)
+
+	denied := p.BuildCheckConfig().BlockedExtensions
+	for _, ext := range []string{"msi", "iso", "img", "svg"} {
+		_, blocked := denied[ext]
+		assert.False(t, blocked, "extension %s must not be in the default denylist", ext)
+	}
+	for _, ext := range []string{"exe", "bat", "html", "docm", "jar", "chm"} {
+		_, blocked := denied[ext]
+		assert.True(t, blocked, "extension %s must stay in the default denylist", ext)
+	}
 }

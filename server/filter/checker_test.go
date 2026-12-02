@@ -20,6 +20,9 @@ func TestExtractExtensions(t *testing.T) {
 		{"malware.pdf.exe", []string{"exe", "pdf.exe"}},
 		{"no_ext", nil},
 		{"trailing_dot.", nil},
+		{"evil.bat.", []string{"bat"}},
+		{"script.js.", []string{"js"}},
+		{"archive.ZIP.", []string{"zip"}},
 		{"   spaced.doc   ", []string{"doc"}},
 	}
 
@@ -29,28 +32,15 @@ func TestExtractExtensions(t *testing.T) {
 	}
 }
 
-func TestMatchMimeType(t *testing.T) {
-	patterns := []string{
-		"application/x-msdownload",
-		"video/*",
-		"application/x-sh*",
-	}
-
-	tests := []struct {
-		mime     string
-		expected bool
-	}{
-		{"application/x-msdownload", true},
-		{"video/mp4", true},
-		{"video/quicktime", true},
-		{"application/x-shellscript", true},
-		{"image/png", false},
-		{"text/plain", false},
-	}
-
-	for _, tt := range tests {
-		matched, _ := MatchMimeType(tt.mime, patterns)
-		assert.Equal(t, tt.expected, matched, "MIME: %s", tt.mime)
+// allFormats enables every format checkbox, as an admin turning on smart
+// detection with all defaults would have.
+func allFormats() FormatChecks {
+	return FormatChecks{
+		Executable:  true,
+		Script:      true,
+		OfficeMacro: true,
+		HTML:        true,
+		Archive:     true,
 	}
 }
 
@@ -64,43 +54,45 @@ func TestValidateFile_BlacklistMode(t *testing.T) {
 			"ps1": {},
 			"sh":  {},
 		},
-		BlockedMimeTypes: []string{"application/x-msdownload"},
 	}
 
 	// 1. Allowed safe files
-	res := ValidateFile("invoice.pdf", "application/pdf", nil, cfg, nil)
+	res := ValidateFile("invoice.pdf", nil, cfg, nil)
 	assert.True(t, res.Allowed)
 
-	res = ValidateFile("picture.png", "image/png", nil, cfg, nil)
+	res = ValidateFile("picture.png", nil, cfg, nil)
 	assert.True(t, res.Allowed)
 
 	// 2. Blocked extensions
-	res = ValidateFile("setup.exe", "application/octet-stream", nil, cfg, nil)
+	res = ValidateFile("setup.exe", nil, cfg, nil)
 	assert.False(t, res.Allowed)
 	assert.Equal(t, ".exe", res.Violation)
 
-	res = ValidateFile("script.BAT", "text/plain", nil, cfg, nil)
+	res = ValidateFile("script.BAT", nil, cfg, nil)
 	assert.False(t, res.Allowed)
 	assert.Equal(t, ".bat", res.Violation)
 
 	// 3. Double extension evasion attack
-	res = ValidateFile("invoice.pdf.exe", "application/octet-stream", nil, cfg, nil)
+	res = ValidateFile("invoice.pdf.exe", nil, cfg, nil)
 	assert.False(t, res.Allowed)
 
-	res = ValidateFile("ClickFix_repair.docx.bat", "text/plain", nil, cfg, nil)
+	res = ValidateFile("ClickFix_repair.docx.bat", nil, cfg, nil)
 	assert.False(t, res.Allowed)
 
-	// 4. Blocked MIME type
-	res = ValidateFile("unknown_payload", "application/x-msdownload", nil, cfg, nil)
-	assert.False(t, res.Allowed)
-
-	// 5. Content-sniffed MIME: client claims image/png, but content is actually text/html and text/html is blocked
+	// 4. HTML content renamed to .png is caught by the HTML format check,
+	// not by any MIME rule (the MIME check was removed in v2).
 	cfgWithHTML := cfg
-	cfgWithHTML.BlockedMimeTypes = []string{"text/html"}
+	cfgWithHTML.EnableDeepInspection = true
+	cfgWithHTML.Formats = FormatChecks{HTML: true}
 	htmlHeader := []byte("<!DOCTYPE html><html><body>malicious script</body></html>")
-	res = ValidateFile("picture.png", "image/png", htmlHeader, cfgWithHTML, nil)
+	res = ValidateFile("picture.png", htmlHeader, cfgWithHTML, nil)
 	assert.False(t, res.Allowed)
-	assert.Equal(t, "text/html", res.Violation)
+	assert.Equal(t, "reason.deep_html", res.ReasonKey)
+
+	// ... but with the HTML checkbox off, the same file passes.
+	cfgWithHTML.Formats = FormatChecks{}
+	res = ValidateFile("picture.png", htmlHeader, cfgWithHTML, nil)
+	assert.True(t, res.Allowed)
 }
 
 func TestValidateFile_WhitelistMode(t *testing.T) {
@@ -115,15 +107,80 @@ func TestValidateFile_WhitelistMode(t *testing.T) {
 	}
 
 	// Allowed
-	res := ValidateFile("doc.pdf", "application/pdf", nil, cfg, nil)
+	res := ValidateFile("doc.pdf", nil, cfg, nil)
 	assert.True(t, res.Allowed)
 
 	// Rejected - not in whitelist
-	res = ValidateFile("archive.zip", "application/zip", nil, cfg, nil)
+	res = ValidateFile("archive.zip", nil, cfg, nil)
 	assert.False(t, res.Allowed)
 
 	// Rejected - no extension
-	res = ValidateFile("README", "text/plain", nil, cfg, nil)
+	res = ValidateFile("README", nil, cfg, nil)
+	assert.False(t, res.Allowed)
+}
+
+func TestValidateFile_WhitelistDeepInspection(t *testing.T) {
+	// A whitelist hit passes ONLY the extension check: every other enabled
+	// check still runs. A PE renamed to .pdf is still caught by the magic
+	// check in whitelist mode.
+	cfg := CheckConfig{
+		Enabled:              true,
+		Mode:                 ModeWhitelist,
+		AllowedExtensions:    map[string]struct{}{"pdf": {}, "txt": {}},
+		EnableDeepInspection: true,
+		Formats:              allFormats(),
+	}
+
+	peHeader := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
+	res := ValidateFile("report.pdf", peHeader, cfg, nil)
+	assert.False(t, res.Allowed, "PE renamed to .pdf must be blocked in whitelist mode too")
+	assert.Equal(t, "reason.deep_executable", res.ReasonKey)
+
+	// A clean .pdf with whitelisted extension passes.
+	res = ValidateFile("report.pdf", []byte("%PDF-1.4 fake content"), cfg, nil)
+	assert.True(t, res.Allowed)
+}
+
+func TestValidateFile_FormatToggles(t *testing.T) {
+	// Each format checkbox gates only its own check: unchecked, that
+	// content type is not blocked, disguised or not.
+	peHeader := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
+	scriptHeader := []byte("@echo off\npowershell -enc AAA=\n")
+	rarHeader := []byte{0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00}
+
+	base := CheckConfig{
+		Enabled:              true,
+		Mode:                 ModeBlacklist,
+		BlockedExtensions:    map[string]struct{}{},
+		EnableDeepInspection: true,
+	}
+
+	// Executable checkbox off: PE renamed to .pdf passes.
+	cfg := base
+	cfg.Formats = FormatChecks{Script: true, OfficeMacro: true, HTML: true, Archive: true}
+	res := ValidateFile("report.pdf", peHeader, cfg, nil)
+	assert.True(t, res.Allowed, "PE must pass with the executable checkbox off")
+
+	// Script checkbox off: ClickFix script passes.
+	cfg = base
+	cfg.Formats = FormatChecks{Executable: true, OfficeMacro: true, HTML: true, Archive: true}
+	res = ValidateFile("guide.txt", scriptHeader, cfg, nil)
+	assert.True(t, res.Allowed, "script must pass with the script checkbox off")
+
+	// Archive checkbox off: RAR renamed to .txt passes.
+	cfg = base
+	cfg.Formats = FormatChecks{Executable: true, Script: true, OfficeMacro: true, HTML: true}
+	res = ValidateFile("data.txt", rarHeader, cfg, nil)
+	assert.True(t, res.Allowed, "RAR must pass with the archive checkbox off")
+
+	// All checkboxes on: all three are blocked.
+	cfg = base
+	cfg.Formats = allFormats()
+	res = ValidateFile("report.pdf", peHeader, cfg, nil)
+	assert.False(t, res.Allowed)
+	res = ValidateFile("guide.txt", scriptHeader, cfg, nil)
+	assert.False(t, res.Allowed)
+	res = ValidateFile("data.txt", rarHeader, cfg, nil)
 	assert.False(t, res.Allowed)
 }
 
@@ -133,35 +190,48 @@ func TestValidateFile_DeepInspection(t *testing.T) {
 		Mode:                 ModeBlacklist,
 		BlockedExtensions:    map[string]struct{}{"exe": {}, "bat": {}, "sh": {}},
 		EnableDeepInspection: true,
+		Formats:              allFormats(),
 	}
 
 	// 1. Disguised Windows EXE renamed as .pdf
 	peHeader := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
-	res := ValidateFile("report.pdf", "application/pdf", peHeader, cfg, nil)
+	res := ValidateFile("report.pdf", peHeader, cfg, nil)
 	assert.False(t, res.Allowed)
 	assert.Contains(t, res.Reason, "Windows PE Executable")
 
 	// 2. Disguised Linux ELF binary renamed as .txt
 	elfHeader := []byte{0x7F, 0x45, 0x4C, 0x46, 0x02, 0x01, 0x01, 0x00}
-	res = ValidateFile("notes.txt", "text/plain", elfHeader, cfg, nil)
+	res = ValidateFile("notes.txt", elfHeader, cfg, nil)
 	assert.False(t, res.Allowed)
 	assert.Contains(t, res.Reason, "Linux ELF")
 
 	// 3. Shell script with Shebang renamed as .log
 	shHeader := []byte("#!/bin/bash\necho 'hello'\n")
-	res = ValidateFile("debug.log", "text/plain", shHeader, cfg, nil)
+	res = ValidateFile("debug.log", shHeader, cfg, nil)
 	assert.False(t, res.Allowed)
 	assert.Contains(t, res.Reason, "Unix Script")
 
 	// 4. ClickFix / Batch command keywords disguised as .txt
 	clickFixHeader := []byte("@echo off\npowershell.exe -w hidden -enc JABzAHIAYwA=\n")
-	res = ValidateFile("guide.txt", "text/plain", clickFixHeader, cfg, nil)
+	res = ValidateFile("guide.txt", clickFixHeader, cfg, nil)
 	assert.False(t, res.Allowed)
 	assert.Contains(t, res.Reason, "ClickFix")
 
 	// 5. Genuine text file - allowed
 	safeTextHeader := []byte("This is an official meeting memo from our department.\n")
-	res = ValidateFile("memo.txt", "text/plain", safeTextHeader, cfg, nil)
+	res = ValidateFile("memo.txt", safeTextHeader, cfg, nil)
+	assert.True(t, res.Allowed)
+
+	// 6. Legacy OLE document with a VBA project, renamed as .txt
+	ole := append([]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}, bytes.Repeat([]byte{0x00}, 64)...)
+	ole = append(ole, utf16LEBytes("_VBA_PROJECT")...)
+	res = ValidateFile("memo.txt", ole, cfg, nil)
+	assert.False(t, res.Allowed)
+	assert.Equal(t, "reason.deep_macro", res.ReasonKey)
+
+	// 7. The same OLE file without a VBA project passes.
+	oleClean := append([]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}, bytes.Repeat([]byte{0x00}, 64)...)
+	res = ValidateFile("memo.txt", oleClean, cfg, nil)
 	assert.True(t, res.Allowed)
 }
 
@@ -183,12 +253,141 @@ func TestValidateFile_ZipInspection(t *testing.T) {
 	require.NoError(t, zw.Close())
 
 	zipBytes := buf.Bytes()
-	inspector := func(blockedExts map[string]struct{}) (bool, string) {
+	inspector := func(isBlocked func(string) bool) ZipInspectResult {
 		reader := bytes.NewReader(zipBytes)
-		return InspectZipContent(reader, int64(len(zipBytes)), blockedExts)
+		return InspectZipContent(reader, int64(len(zipBytes)), isBlocked, ZipInspectConfig{Formats: allFormats()})
 	}
 
-	res := ValidateFile("archive.zip", "application/zip", zipBytes[:16], cfg, inspector)
+	res := ValidateFile("archive.zip", zipBytes[:16], cfg, inspector)
 	assert.False(t, res.Allowed)
 	assert.Contains(t, res.Violation, "ClickFix.bat")
+}
+
+// buildZip is a test helper: it returns a ZIP archive with the given entries.
+func buildZip(t *testing.T, entries map[string][]byte) []byte {
+	t.Helper()
+	buf := new(bytes.Buffer)
+	zw := zip.NewWriter(buf)
+	for name, content := range entries {
+		w, err := zw.Create(name)
+		require.NoError(t, err)
+		_, err = w.Write(content)
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+func zipInspectorFor(t *testing.T, zipBytes []byte) func(isBlocked func(string) bool) ZipInspectResult {
+	t.Helper()
+	return func(isBlocked func(string) bool) ZipInspectResult {
+		reader := bytes.NewReader(zipBytes)
+		return InspectZipContent(reader, int64(len(zipBytes)), isBlocked, ZipInspectConfig{Formats: allFormats()})
+	}
+}
+
+func TestValidateFile_DeepInspectionDecoupled(t *testing.T) {
+	// F3: content sniffing must not depend on denylist membership. The admin
+	// trimmed the denylist to nothing; disguised files are still blocked.
+	cfg := CheckConfig{
+		Enabled:              true,
+		Mode:                 ModeBlacklist,
+		BlockedExtensions:    map[string]struct{}{},
+		EnableDeepInspection: true,
+		Formats:              allFormats(),
+	}
+
+	peHeader := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
+	res := ValidateFile("report.pdf", peHeader, cfg, nil)
+	assert.False(t, res.Allowed, "PE renamed to .pdf must be blocked even with an empty denylist")
+
+	shHeader := []byte("#!/bin/bash\necho 'hello'\n")
+	res = ValidateFile("notes.txt", shHeader, cfg, nil)
+	assert.False(t, res.Allowed, "shebang script renamed to .txt must be blocked even with an empty denylist")
+
+	// Honestly-named files still follow the denylist: with exe removed, a real
+	// .exe is allowed (the admin chose to allow sharing it).
+	res = ValidateFile("setup.exe", peHeader, cfg, nil)
+	assert.True(t, res.Allowed, "real .exe with exe removed from the denylist must be allowed")
+
+	batContent := []byte("@echo off\r\nrem internal tool\r\n")
+	res = ValidateFile("fix.bat", batContent, cfg, nil)
+	assert.True(t, res.Allowed, "real .bat with bat removed from the denylist must be allowed")
+}
+
+func TestValidateFile_ScriptPast512BytesIgnored(t *testing.T) {
+	// v2: keywords hidden behind padding, past the 512-byte window, are NOT
+	// caught. The file is treated as a text file.
+	cfg := CheckConfig{
+		Enabled:              true,
+		Mode:                 ModeBlacklist,
+		BlockedExtensions:    map[string]struct{}{},
+		EnableDeepInspection: true,
+		Formats:              allFormats(),
+	}
+
+	padded := append(bytes.Repeat([]byte("A"), 600), []byte("\npowershell -enc JABzAHIAYwA=\n")...)
+	res := ValidateFile("guide.txt", padded, cfg, nil)
+	assert.True(t, res.Allowed, "ClickFix keywords past byte 512 must not be caught in v2")
+}
+
+func TestValidateFile_UTF16Script(t *testing.T) {
+	// F3: UTF-16 encoded scripts must be decoded before keyword scanning.
+	cfg := CheckConfig{
+		Enabled:              true,
+		Mode:                 ModeBlacklist,
+		BlockedExtensions:    map[string]struct{}{"txt": {}},
+		EnableDeepInspection: true,
+		Formats:              allFormats(),
+	}
+
+	// UTF-16LE with BOM
+	le := utf16LEBytes("@echo off\r\npowershell -enc AAA=\r\n")
+	res := ValidateFile("guide.txt", append([]byte{0xFF, 0xFE}, le...), cfg, nil)
+	assert.False(t, res.Allowed, "UTF-16LE script with BOM must be caught")
+
+	// UTF-16LE without BOM
+	res = ValidateFile("guide.txt", le, cfg, nil)
+	assert.False(t, res.Allowed, "UTF-16LE script without BOM must be caught")
+}
+
+func TestValidateFile_TrailingDot(t *testing.T) {
+	// F6: "evil.bat." is really "evil.bat" once Windows strips the dot.
+	cfg := CheckConfig{
+		Enabled:           true,
+		Mode:              ModeBlacklist,
+		BlockedExtensions: map[string]struct{}{"bat": {}},
+	}
+
+	res := ValidateFile("evil.bat.", nil, cfg, nil)
+	assert.False(t, res.Allowed)
+	assert.Equal(t, ".bat", res.Violation)
+}
+
+func TestValidateFile_WhitelistZip(t *testing.T) {
+	// F5: in whitelist mode the inner check must use the allowlist, not the
+	// (possibly empty) denylist.
+	cfg := CheckConfig{
+		Enabled:            true,
+		Mode:               ModeWhitelist,
+		AllowedExtensions:  map[string]struct{}{"pdf": {}, "txt": {}, "zip": {}},
+		BlockedExtensions:  map[string]struct{}{},
+		InspectZipArchives: true,
+	}
+
+	// Inner file not in the allowlist -> blocked even with an empty denylist.
+	zipBytes := buildZip(t, map[string][]byte{
+		"payload.msi": []byte("fake msi content"),
+	})
+	res := ValidateFile("archive.zip", zipBytes[:16], cfg, zipInspectorFor(t, zipBytes))
+	assert.False(t, res.Allowed)
+	assert.Contains(t, res.Violation, "payload.msi")
+
+	// Inner files all in the allowlist -> allowed.
+	zipBytes = buildZip(t, map[string][]byte{
+		"report.pdf": []byte("%PDF-1.4 fake"),
+		"notes.txt":  []byte("plain notes"),
+	})
+	res = ValidateFile("archive.zip", zipBytes[:16], cfg, zipInspectorFor(t, zipBytes))
+	assert.True(t, res.Allowed)
 }

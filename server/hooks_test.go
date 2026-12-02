@@ -1,0 +1,472 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/binary"
+	"io"
+	"math/rand"
+	"testing"
+
+	"github.com/mattermost/mattermost-file-blocker-ng/server/filter"
+	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/mattermost/mattermost/server/public/plugin"
+	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+)
+
+// anyArgs returns n mock.Anything matchers, for API calls with many arguments
+// (LogWarn/LogError take a message plus key/value pairs).
+func anyArgs(n int) []interface{} {
+	args := make([]interface{}, n)
+	for i := range args {
+		args[i] = mock.Anything
+	}
+	return args
+}
+
+func buildTestZip(t *testing.T, entries map[string][]byte) []byte {
+	t.Helper()
+	buf := new(bytes.Buffer)
+	zw := zip.NewWriter(buf)
+	for name, content := range entries {
+		w, err := zw.Create(name)
+		require.NoError(t, err)
+		_, err = w.Write(content)
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+// buildStoredZip builds a ZIP with one uncompressed (stored) entry, so the
+// archive really is about as large as the entry.
+func buildStoredZip(t *testing.T, name string, content []byte) []byte {
+	t.Helper()
+	buf := new(bytes.Buffer)
+	zw := zip.NewWriter(buf)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+	require.NoError(t, err)
+	_, err = w.Write(content)
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+// patchZipCentralDirSize rewrites the declared uncompressed size of every
+// entry in a ZIP's central directory. See filter's patchCentralDirSize.
+func patchZipCentralDirSize(t *testing.T, zipBytes []byte, size uint32) []byte {
+	t.Helper()
+	patched := bytes.Clone(zipBytes)
+	sig := []byte{0x50, 0x4B, 0x01, 0x02}
+	for i := 0; i+46 <= len(patched); i++ {
+		if bytes.Equal(patched[i:i+4], sig) {
+			binary.LittleEndian.PutUint32(patched[i+24:i+28], size)
+		}
+	}
+	return patched
+}
+
+func nonAdminUser() *model.User {
+	return &model.User{Id: "user1", Username: "tester", Locale: "en", Roles: ""}
+}
+
+func serverConfig(maxFileSize int64) *model.Config {
+	return &model.Config{
+		FileSettings: model.FileSettings{
+			MaxFileSize: &maxFileSize,
+		},
+	}
+}
+
+// pluginWithConfig builds a plugin whose API mock answers GetUser and
+// GetConfig, and whose settings are the given configuration.
+func pluginWithConfig(t *testing.T, api *plugintest.API, cfg *Configuration, maxFileSize int64) *Plugin {
+	t.Helper()
+	api.On("GetUser", mock.Anything).Return(nonAdminUser(), nil)
+	api.On("GetConfig").Return(serverConfig(maxFileSize))
+	p := &Plugin{}
+	p.API = api
+	p.setConfiguration(cfg)
+	return p
+}
+
+func fullCheckConfig() *Configuration {
+	return &Configuration{
+		EnableBlocker:        true,
+		FilterMode:           "blacklist",
+		BlockedExtensions:    "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm",
+		AllowedExtensions:    "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
+		EnableDeepInspection: true,
+		BlockExecutables:     true,
+		BlockScripts:         true,
+		BlockOfficeMacros:    true,
+		BlockHTML:            true,
+		BlockArchives:        true,
+		InspectZipArchives:   true,
+		AllowSystemAdmins:    false,
+	}
+}
+
+// trackingReader records whether the hook read anything from the stream.
+type trackingReader struct {
+	r     io.Reader
+	reads int
+}
+
+func (t *trackingReader) Read(p []byte) (int, error) {
+	t.reads++
+	return t.r.Read(p)
+}
+
+func TestReadInspectionContent(t *testing.T) {
+	cfg := filter.CheckConfig{EnableDeepInspection: true, InspectZipArchives: true}
+	const capSize = 50 << 20
+
+	// Regular file: full content is kept for deep inspection.
+	pe := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
+	content, zipBuffer, tooLarge, readBytes := readInspectionContent(bytes.NewReader(pe), &model.FileInfo{Name: "report.pdf", Size: int64(len(pe))}, cfg, capSize)
+	assert.False(t, tooLarge)
+	assert.Nil(t, zipBuffer)
+	assert.Equal(t, pe, content)
+	assert.Equal(t, int64(len(pe)), readBytes)
+
+	// Closed reader (upload-session path): empty stream, non-empty size.
+	content, zipBuffer, tooLarge, readBytes = readInspectionContent(bytes.NewReader(nil), &model.FileInfo{Name: "report.pdf", Size: 8}, cfg, capSize)
+	assert.False(t, tooLarge)
+	assert.Empty(t, content)
+	assert.Empty(t, zipBuffer)
+	assert.Zero(t, readBytes)
+
+	// ZIP detected by PK magic even with a .txt name; content is the first
+	// 512 bytes (the whole archive here, it is smaller than 512).
+	zipBytes := buildTestZip(t, map[string][]byte{"report.pdf": []byte("fake pdf")})
+	content, zipBuffer, tooLarge, readBytes = readInspectionContent(bytes.NewReader(zipBytes), &model.FileInfo{Name: "data.txt", Size: int64(len(zipBytes))}, cfg, capSize)
+	assert.False(t, tooLarge)
+	require.NotEmpty(t, zipBuffer)
+	assert.Equal(t, zipBytes, zipBuffer)
+	assert.Equal(t, zipBytes, content)
+	assert.Equal(t, int64(len(zipBytes)), readBytes)
+
+	// ZIP detected by case-insensitive extension.
+	_, zipBuffer, tooLarge, _ = readInspectionContent(bytes.NewReader(zipBytes), &model.FileInfo{Name: "ARCHIVE.ZIP", Size: int64(len(zipBytes))}, cfg, capSize)
+	assert.False(t, tooLarge)
+	assert.Equal(t, zipBytes, zipBuffer)
+
+	// A larger archive: deep-inspection content is capped at 512 bytes,
+	// the ZIP buffer keeps the whole archive. The entry is stored
+	// uncompressed so the archive is really larger than 512 bytes.
+	bigZipBuf := new(bytes.Buffer)
+	bigZw := zip.NewWriter(bigZipBuf)
+	w, err := bigZw.CreateHeader(&zip.FileHeader{Name: "notes.txt", Method: zip.Store})
+	require.NoError(t, err)
+	_, err = w.Write(bytes.Repeat([]byte("A"), 600))
+	require.NoError(t, err)
+	require.NoError(t, bigZw.Close())
+	bigZip := bigZipBuf.Bytes()
+	require.Greater(t, len(bigZip), 512)
+	content, zipBuffer, tooLarge, _ = readInspectionContent(bytes.NewReader(bigZip), &model.FileInfo{Name: "archive.zip", Size: int64(len(bigZip))}, cfg, capSize)
+	assert.False(t, tooLarge)
+	assert.Equal(t, bigZip, zipBuffer)
+	assert.Len(t, content, 512)
+
+	// info.Size is ignored: a small archive whose FileInfo claims 11 MB is
+	// NOT too large. Only actually-read bytes count (GCS reports -1).
+	_, zipBuffer, tooLarge, readBytes = readInspectionContent(bytes.NewReader(zipBytes), &model.FileInfo{Name: "archive.zip", Size: 11 << 20}, cfg, capSize)
+	assert.False(t, tooLarge)
+	assert.Equal(t, zipBytes, zipBuffer)
+	assert.Equal(t, int64(len(zipBytes)), readBytes)
+
+	// An archive whose stream really delivers more than the cap is flagged.
+	big := buildStoredZip(t, "data.bin", bytes.Repeat([]byte("A"), 2048))
+	content, zipBuffer, tooLarge, readBytes = readInspectionContent(bytes.NewReader(big), &model.FileInfo{Name: "archive.zip", Size: int64(len(big))}, cfg, 1024)
+	assert.True(t, tooLarge)
+	assert.Empty(t, zipBuffer)
+	assert.NotEmpty(t, content)
+	assert.Greater(t, readBytes, int64(1024))
+
+	// Regular content is capped at 1 MiB.
+	huge := bytes.Repeat([]byte("A"), 2<<20)
+	content, _, _, _ = readInspectionContent(bytes.NewReader(huge), &model.FileInfo{Name: "notes.txt", Size: int64(len(huge))}, cfg, capSize)
+	assert.Len(t, content, 1<<20)
+
+	// Extension-only mode: the stream is not read at all.
+	extOnly := filter.CheckConfig{}
+	content, zipBuffer, tooLarge, readBytes = readInspectionContent(bytes.NewReader(pe), &model.FileInfo{Name: "report.pdf", Size: int64(len(pe))}, extOnly, capSize)
+	assert.False(t, tooLarge)
+	assert.Empty(t, content)
+	assert.Empty(t, zipBuffer)
+	assert.Zero(t, readBytes)
+}
+
+func TestSplitInspectionContent(t *testing.T) {
+	cfg := filter.CheckConfig{EnableDeepInspection: true, InspectZipArchives: true}
+	const capSize = 50 << 20
+
+	pe := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
+	content, zipBuffer, tooLarge, readBytes := splitInspectionContent(pe, &model.FileInfo{Name: "report.pdf", Size: int64(len(pe))}, cfg, capSize)
+	assert.False(t, tooLarge)
+	assert.Nil(t, zipBuffer)
+	assert.Equal(t, pe, content)
+	assert.Equal(t, int64(len(pe)), readBytes)
+
+	zipBytes := buildTestZip(t, map[string][]byte{"report.pdf": []byte("fake pdf")})
+	content, zipBuffer, tooLarge, _ = splitInspectionContent(zipBytes, &model.FileInfo{Name: "archive.zip", Size: int64(len(zipBytes))}, cfg, capSize)
+	assert.False(t, tooLarge)
+	assert.Equal(t, zipBytes, zipBuffer)
+	assert.Equal(t, zipBytes, content)
+
+	// Over-cap archive via the fallback path is flagged too: the bytes
+	// actually fetched exceed the cap.
+	big := buildStoredZip(t, "data.bin", bytes.Repeat([]byte("A"), 2048))
+	_, _, tooLarge, _ = splitInspectionContent(big, &model.FileInfo{Name: "archive.zip", Size: int64(len(big))}, cfg, 1024)
+	assert.True(t, tooLarge)
+}
+
+func TestFileWillBeUploaded_LiveStreamBlocksDisguisedPE(t *testing.T) {
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 50<<20)
+	api.On("LogWarn", anyArgs(13)...).Return()
+
+	pe := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
+	info := &model.FileInfo{
+		Id: "file1", Name: "report.pdf", Path: "20261129/report.pdf",
+		MimeType: "application/pdf", Size: int64(len(pe)), CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(pe), nil)
+	assert.NotEmpty(t, rejectMsg, "PE renamed to .pdf must be rejected on the live-stream path")
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_ClosedReaderFallback(t *testing.T) {
+	// F1: the stream is empty (server closed the file before the hook), but
+	// ReadFile returns the stored bytes, so inspection still runs.
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 50<<20)
+	pe := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
+	api.On("ReadFile", "20261129/report.pdf").Return(pe, nil)
+	api.On("LogWarn", anyArgs(13)...).Return()
+
+	info := &model.FileInfo{
+		Id: "file1", Name: "report.pdf", Path: "20261129/report.pdf",
+		MimeType: "application/pdf", Size: int64(len(pe)), CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(nil), nil)
+	assert.NotEmpty(t, rejectMsg, "PE renamed to .pdf must be rejected via the ReadFile fallback")
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_ClosedReaderFailClosed(t *testing.T) {
+	// F1: the stream is empty AND ReadFile fails: the upload is rejected,
+	// not treated as clean.
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 50<<20)
+	api.On("ReadFile", mock.Anything).Return([]byte(nil), model.NewAppError("ReadFile", "file not found", nil, "", 0))
+	api.On("LogError", anyArgs(7)...).Return()
+
+	info := &model.FileInfo{
+		Id: "file1", Name: "report.pdf", Path: "20261129/report.pdf",
+		MimeType: "application/pdf", Size: 8, CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(nil), nil)
+	assert.NotEmpty(t, rejectMsg, "unreadable non-empty upload must be rejected")
+	// The user-facing text is the generic policy message (FormatRejectMessage
+	// drops the specific reason unless a custom template uses {{reason}});
+	// the specific reason is recorded via LogError, whose expectation above
+	// pins this branch: any other branch would call LogWarn instead and panic.
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_GCSSizeMinusOne(t *testing.T) {
+	// On GCS-backed storage info.Size is always -1: it must never be
+	// trusted for a size decision. -1 means "unknown", and unknown fails
+	// closed exactly like a positive size.
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 50<<20)
+	api.On("ReadFile", mock.Anything).Return([]byte(nil), model.NewAppError("ReadFile", "file not found", nil, "", 0))
+	api.On("LogError", anyArgs(7)...).Return()
+
+	info := &model.FileInfo{
+		Id: "file1", Name: "report.pdf", Path: "20261129/report.pdf",
+		MimeType: "application/pdf", Size: -1, CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(nil), nil)
+	assert.NotEmpty(t, rejectMsg, "an unreadable upload with Size -1 (unknown) must be rejected")
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_GCSSizeMinusOneWithContent(t *testing.T) {
+	// Size -1 with the ReadFile fallback returning a disguised PE: the
+	// content check runs on the actually-read bytes and blocks it.
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 50<<20)
+	pe := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
+	api.On("ReadFile", "20261129/report.pdf").Return(pe, nil)
+	api.On("LogWarn", anyArgs(13)...).Return()
+
+	info := &model.FileInfo{
+		Id: "file1", Name: "report.pdf", Path: "20261129/report.pdf",
+		MimeType: "application/pdf", Size: -1, CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(nil), nil)
+	assert.NotEmpty(t, rejectMsg, "PE renamed to .pdf must be rejected even when Size is -1")
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_EmptyFileAllowed(t *testing.T) {
+	// Size 0 means the file is genuinely empty: nothing to inspect, and
+	// the fail-closed rule does not trigger.
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 50<<20)
+	api.On("ReadFile", mock.Anything).Return([]byte(nil), nil)
+
+	info := &model.FileInfo{
+		Id: "file1", Name: "empty.pdf", Path: "20261129/empty.pdf",
+		MimeType: "application/pdf", Size: 0, CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(nil), nil)
+	assert.Empty(t, rejectMsg, "a genuinely empty file must be allowed")
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_ExtensionOnlyReadsNothing(t *testing.T) {
+	// Extension-only mode: the stream is never read and ReadFile is never
+	// called, so a disguised PE renamed to .pdf passes (only the extension
+	// is checked). The mock has no ReadFile expectation: any call panics.
+	api := &plugintest.API{}
+	extOnly := fullCheckConfig()
+	extOnly.EnableDeepInspection = false
+	extOnly.InspectZipArchives = false
+	p := &Plugin{}
+	p.API = api
+	api.On("GetUser", mock.Anything).Return(nonAdminUser(), nil)
+	p.setConfiguration(extOnly)
+
+	pe := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
+	stream := &trackingReader{r: bytes.NewReader(pe)}
+	info := &model.FileInfo{
+		Id: "file1", Name: "report.pdf", Path: "20261129/report.pdf",
+		MimeType: "application/pdf", Size: int64(len(pe)), CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, stream, nil)
+	assert.Empty(t, rejectMsg, "extension-only mode must not block on content it never read")
+	assert.Zero(t, stream.reads, "extension-only mode must not read the stream")
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_WhitelistDisguisedPE(t *testing.T) {
+	// Whitelist mode: .pdf is allowed, but the magic check still runs, so
+	// a PE renamed to .pdf is blocked.
+	api := &plugintest.API{}
+	cfg := fullCheckConfig()
+	cfg.FilterMode = "whitelist"
+	p := pluginWithConfig(t, api, cfg, 50<<20)
+	api.On("LogWarn", anyArgs(13)...).Return()
+
+	pe := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
+	info := &model.FileInfo{
+		Id: "file1", Name: "report.pdf", Path: "20261129/report.pdf",
+		MimeType: "application/pdf", Size: int64(len(pe)), CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(pe), nil)
+	assert.NotEmpty(t, rejectMsg, "PE renamed to .pdf must be rejected in whitelist mode too")
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_ZipBomb(t *testing.T) {
+	// A zip bomb gets its own distinct rejection message, and the log
+	// entry carries the numbers (13 base args + 2 extra pairs = 17).
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 50<<20)
+	api.On("LogWarn", anyArgs(17)...).Return()
+
+	zipBytes := buildTestZip(t, map[string][]byte{"data.bin": []byte("tiny")})
+	bomb := patchZipCentralDirSize(t, zipBytes, 2<<30)
+	info := &model.FileInfo{
+		Id: "file1", Name: "archive.zip", Path: "20261129/archive.zip",
+		MimeType: "application/zip", Size: int64(len(bomb)), CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(bomb), nil)
+	assert.Contains(t, rejectMsg, "zip bomb", "a zip bomb must be rejected with the distinct bomb message")
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_ImportUploadAllowed(t *testing.T) {
+	// Bulk-import session uploads have no ChannelId: they are not message
+	// attachments, so the fail-closed rules do not apply to them even when
+	// the stream is empty and the stored file cannot be read (during the
+	// hook an import's bytes live at info.Path + ".tmp").
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 50<<20)
+	api.On("ReadFile", mock.Anything).Return([]byte(nil), model.NewAppError("ReadFile", "file not found", nil, "", 0))
+
+	info := &model.FileInfo{
+		Id: "file1", Name: "import.jsonl", Path: "import/file1_import.jsonl",
+		MimeType: "application/octet-stream", Size: 1024, CreatorId: "user1", ChannelId: "",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(nil), nil)
+	assert.Empty(t, rejectMsg, "bulk-import uploads must not be rejected by the fail-closed rule")
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_ImportTooLargeZipAllowed(t *testing.T) {
+	// Same scope rule for the over-cap archive rejection: an import zip
+	// larger than MaxFileSize is allowed through, it is not a message
+	// attachment.
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 1024)
+
+	zipBytes := buildStoredZip(t, "data.bin", bytes.Repeat([]byte("A"), 2048))
+	info := &model.FileInfo{
+		Id: "file1", Name: "import.zip", Path: "import/file1_import.zip",
+		MimeType: "application/zip", Size: int64(len(zipBytes)), CreatorId: "user1", ChannelId: "",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(zipBytes), nil)
+	assert.Empty(t, rejectMsg, "bulk-import archives must not be rejected by the size cap")
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_TooLargeZipRejected(t *testing.T) {
+	// An archive whose bytes actually delivered exceed the server's
+	// MaxFileSize is rejected, not silently passed. The cap is MaxFileSize,
+	// not a plugin-side 10 MB: here MaxFileSize is 1 KB in the mock config.
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 1024)
+
+	zipBytes := buildStoredZip(t, "data.bin", bytes.Repeat([]byte("A"), 2048))
+	info := &model.FileInfo{
+		Id: "file1", Name: "archive.zip", Path: "20261129/archive.zip",
+		MimeType: "application/zip", Size: int64(len(zipBytes)), CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(zipBytes), nil)
+	assert.NotEmpty(t, rejectMsg, "archive over MaxFileSize must be rejected")
+	// No LogWarn/LogError expectation is set: the too-large branch returns
+	// before any logging, so taking any other branch would panic on an
+	// unexpected mock call.
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_LargeZipWithinMaxFileSizeAllowed(t *testing.T) {
+	// The old 10 MB plugin cap is gone: an archive larger than 10 MB but
+	// within MaxFileSize is inspected, not rejected outright. Random bytes
+	// keep the archive incompressible so it really is large.
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 50<<20)
+
+	rng := rand.New(rand.NewSource(1))
+	data := make([]byte, 11<<20)
+	_, err := rng.Read(data)
+	require.NoError(t, err)
+	zipBytes := buildStoredZip(t, "data.bin", data)
+	require.Greater(t, len(zipBytes), 10<<20)
+
+	info := &model.FileInfo{
+		Id: "file1", Name: "archive.zip", Path: "20261129/archive.zip",
+		MimeType: "application/zip", Size: int64(len(zipBytes)), CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(zipBytes), nil)
+	assert.Empty(t, rejectMsg, "an archive within MaxFileSize must be inspected, not rejected for size")
+	api.AssertExpectations(t)
+}

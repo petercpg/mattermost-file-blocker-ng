@@ -15,7 +15,7 @@ const manifestStr = `
 {
   "id": "mattermost-file-blocker-ng",
   "name": "File Blocker NG",
-  "description": "Block file uploads based on configurable extensions, MIME types, and deep inspection to protect against malware and ClickFix attacks.",
+  "description": "Block file uploads based on configurable extensions and smart format checks to protect against malware and ClickFix attacks.",
   "homepage_url": "https://github.com/petercpg/mattermost-file-blocker-ng",
   "support_url": "https://github.com/petercpg/mattermost-file-blocker-ng/issues",
   "release_notes_url": "https://github.com/petercpg/mattermost-file-blocker-ng/releases/tag/v0.1.2",
@@ -33,7 +33,7 @@ const manifestStr = `
     "executable": ""
   },
   "settings_schema": {
-    "header": "### Mattermost File Blocker NG\nConfigure file extension, MIME type, and deep inspection rules to prevent unauthorized or malicious file uploads.",
+    "header": "### Mattermost File Blocker NG\nConfigure file extension rules and smart format checks to prevent unauthorized or malicious file uploads.",
     "footer": "For enterprise security assistance or custom rule additions, please consult your organization's IT Security policy.",
     "settings": [
       {
@@ -55,7 +55,7 @@ const manifestStr = `
         "default": "blacklist",
         "options": [
           {
-            "display_name": "Blacklist (Deny specified extensions and MIME types)",
+            "display_name": "Blacklist (Deny specified extensions)",
             "value": "blacklist"
           },
           {
@@ -67,12 +67,82 @@ const manifestStr = `
         "secret": false
       },
       {
+        "key": "EnableDeepInspection",
+        "display_name": "Smart Format Checking (inspect file contents):",
+        "type": "bool",
+        "help_text": "Read file contents to detect disguised executables, scripts, Office macros, HTML phishing pages and non-ZIP archives even when renamed to .txt or .pdf. Traffic cost: on the web/desktop upload path only the first 1 MB is read (scripts and HTML only the first 512 bytes); on the resumable-upload (session) path the whole file is fetched from storage, up to the server's MaxFileSize (default 50 MB). Off by default: with only extension matching enabled, uploads are not read at all.",
+        "placeholder": "",
+        "default": false,
+        "hosting": "",
+        "secret": false
+      },
+      {
+        "key": "BlockExecutables",
+        "display_name": "Block executable content:",
+        "type": "bool",
+        "help_text": "Block files whose content is an executable (Windows PE, Linux ELF, macOS Mach-O, Windows shortcut), even when renamed. Applies only when smart format checking is enabled. Unchecked, executable content is not blocked, disguised or not.",
+        "placeholder": "",
+        "default": true,
+        "hosting": "",
+        "secret": false
+      },
+      {
+        "key": "BlockScripts",
+        "display_name": "Block script content:",
+        "type": "bool",
+        "help_text": "Block files whose first 512 bytes contain a script shebang or ClickFix command keywords (powershell, cmd.exe, certutil, mshta, ...). Only the first 512 bytes are scanned; anything past that is the user's responsibility. Applies only when smart format checking is enabled.",
+        "placeholder": "",
+        "default": true,
+        "hosting": "",
+        "secret": false
+      },
+      {
+        "key": "BlockOfficeMacros",
+        "display_name": "Block Office macro content:",
+        "type": "bool",
+        "help_text": "Block Office documents containing VBA macros: OOXML files (docx/xlsx/pptx) with a vbaProject.bin entry, and legacy OLE files (doc/xls/ppt) containing a _VBA_PROJECT stream. Applies only when smart format checking is enabled.",
+        "placeholder": "",
+        "default": true,
+        "hosting": "",
+        "secret": false
+      },
+      {
+        "key": "BlockHTML",
+        "display_name": "Block HTML content:",
+        "type": "bool",
+        "help_text": "Block files whose first 512 bytes look like an HTML page (\u003chtml\u003e, \u003c!DOCTYPE html\u003e or \u003cscript\u003e), even when renamed to .txt. Catches HTML phishing pages. Applies only when smart format checking is enabled.",
+        "placeholder": "",
+        "default": true,
+        "hosting": "",
+        "secret": false
+      },
+      {
+        "key": "BlockArchives",
+        "display_name": "Block non-ZIP archive content:",
+        "type": "bool",
+        "help_text": "Block non-ZIP archives (RAR, 7z, CAB) by their magic bytes. They are blocked, not decompressed. ZIP files are not affected; use 'Inspect Inside ZIP Archives' for those. Applies only when smart format checking is enabled.",
+        "placeholder": "",
+        "default": true,
+        "hosting": "",
+        "secret": false
+      },
+      {
+        "key": "InspectZipArchives",
+        "display_name": "Inspect Inside ZIP Archives:",
+        "type": "bool",
+        "help_text": "When enabled, ZIP uploads are inspected: entry names, entry contents (per the format checks above), and a zip-bomb check (declared total uncompressed size over 1 GB, or whole-archive compression ratio over 100:1). Decompression work is budgeted at the server's MaxFileSize; an archive that exceeds the budget is rejected. No separate size cap: the archive size limit is the server's MaxFileSize.",
+        "placeholder": "",
+        "default": true,
+        "hosting": "",
+        "secret": false
+      },
+      {
         "key": "BlockedExtensions",
         "display_name": "Blocked File Extensions (Blacklist Mode):",
         "type": "text",
         "help_text": "Comma-separated list of file extensions to block (case-insensitive, e.g. exe, bat, cmd, sh, ps1, dll, lnk). Double extensions (e.g. .pdf.exe) are automatically inspected.",
-        "placeholder": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk",
-        "default": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk",
+        "placeholder": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm",
+        "default": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm",
         "hosting": "",
         "secret": false
       },
@@ -83,36 +153,6 @@ const manifestStr = `
         "help_text": "Comma-separated list of permitted extensions when Whitelist Mode is selected (e.g. pdf, doc, docx, xls, png, jpg). Any extension not listed will be rejected.",
         "placeholder": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
         "default": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "BlockedMimeTypes",
-        "display_name": "Blocked MIME Types:",
-        "type": "text",
-        "help_text": "Comma-separated list of MIME types or wildcards to block (e.g. application/x-msdownload, application/x-sh, application/x-bat, application/x-executable).",
-        "placeholder": "application/x-msdownload, application/x-sh, application/x-bat, application/x-executable",
-        "default": "application/x-msdownload, application/x-sh, application/x-bat, application/x-executable",
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "EnableDeepInspection",
-        "display_name": "Enable Deep Content Inspection (Magic Bytes \u0026 Script Sniffing):",
-        "type": "bool",
-        "help_text": "Inspect the first bytes of uploads to detect disguised executables (PE/ELF/Mach-O) and script shebangs/ClickFix signatures even if renamed to .txt or .pdf.",
-        "placeholder": "",
-        "default": true,
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "InspectZipArchives",
-        "display_name": "Inspect Inside ZIP Archives:",
-        "type": "bool",
-        "help_text": "When enabled, ZIP uploads are inspected for contained files matching blocked extensions (preventing ClickFix payloads packaged inside zip archives).",
-        "placeholder": "",
-        "default": true,
         "hosting": "",
         "secret": false
       },
@@ -140,18 +180,8 @@ const manifestStr = `
         "key": "CustomRejectMessage",
         "display_name": "Custom Rejection Message:",
         "type": "longtext",
-        "help_text": "Optional custom message presented to users when a file upload is blocked. Leave empty to automatically use the user's localized language message (Traditional Chinese / English). Supported placeholders: {{filename}}, {{extension}}, {{reason}}.",
+        "help_text": "Optional custom message presented to users when a file upload is blocked. Leave empty to automatically use the user's localized language message (Traditional Chinese / English). Supported placeholders: {{filename}}, {{extension}}, {{reason}}. Zip-bomb rejections always use their own message instead of this template.",
         "placeholder": "Leave empty to use automatic localized message, or enter custom policy text...",
-        "default": "",
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "AlertChannelID",
-        "display_name": "Security Alert Channel ID (Optional):",
-        "type": "text",
-        "help_text": "Channel ID where automated security alert messages will be posted when an upload is blocked. Leave empty to disable bot notifications.",
-        "placeholder": "alert_channel_id",
         "default": "",
         "hosting": "",
         "secret": false
