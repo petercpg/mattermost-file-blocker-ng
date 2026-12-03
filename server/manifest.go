@@ -142,7 +142,7 @@ const manifestStr = `
         "type": "text",
         "help_text": "Comma-separated list of file extensions to block (case-insensitive, e.g. exe, bat, cmd, sh, ps1, dll, lnk). Double extensions (e.g. .pdf.exe) are automatically inspected.",
         "placeholder": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm",
-        "default": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm",
+        "default": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg",
         "hosting": "",
         "secret": false
       },
@@ -153,6 +153,16 @@ const manifestStr = `
         "help_text": "Comma-separated list of permitted extensions when Whitelist Mode is selected (e.g. pdf, doc, docx, xls, png, jpg). Any extension not listed will be rejected.",
         "placeholder": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
         "default": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
+        "hosting": "",
+        "secret": false
+      },
+      {
+        "key": "ChannelRules",
+        "display_name": "Per-Channel Extension Rules:",
+        "type": "longtext",
+        "help_text": "JSON object mapping a channel ID to that channel's own extension rule, e.g. {\"<channel-id>\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}. A channel rule replaces the global mode and extension list for that channel entirely; it does not inherit the global list. Channels not listed keep using the global rules. Find a channel's ID with /fileblocker status inside that channel. A broken entry is ignored and that channel falls back to the global rules; if the whole JSON is broken, all channel rules are ignored. Problems are logged as warnings.",
+        "placeholder": "{\"channel-id\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}",
+        "default": "",
         "hosting": "",
         "secret": false
       },

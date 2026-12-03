@@ -12,7 +12,7 @@
 ## 🛡️ 核心防禦能力與特色
 
 1. **雙重過濾模式**
-   - **黑名單模式（預設）**：阻擋常見高風險副檔名（`.exe`, `.bat`, `.cmd`, `.sh`, `.ps1`, `.vbs`, `.js`, `.lnk`, `.html`, `.jar`, `.chm`, 巨集檔案 `.docm`/`.xlsm`/`.pptm` 等）。
+   - **黑名單模式（預設）**：阻擋常見高風險副檔名（`.exe`, `.bat`, `.cmd`, `.sh`, `.ps1`, `.vbs`, `.js`, `.lnk`, `.html`, `.jar`, `.chm`, `.svg`, 巨集檔案 `.docm`/`.xlsm`/`.pptm` 等）。注意 `.svg` 不是只有圖片：SVG 是 XML 文件，可以內嵌腳本。
    - **白名單模式（嚴格資安）**：僅允許特定副檔名（如 `.pdf`, `.png`, `.jpg`, `.docx` 等），其餘一律攔截。白名單命中只代表副檔名那一項通過，其他檢查（智慧格式、ZIP 內層）照各自開關跑，偽裝檔不會因為副檔名在白名單就放行。
 
 2. **多層與雙重副檔名分析**
@@ -33,6 +33,7 @@
    - 判斷依據是檔案內容的 `PK` 魔數，不是副檔名：改名成 `.txt` 的 ZIP 照樣掃，`.ZIP` 大寫也照樣掃。包內檔案除了比副檔名，還會嗅探內容（改名成 `.txt` 的 PE 也擋，巨集、HTML、RAR/7z/CAB 照格式勾選擋），巢狀 ZIP 會跟著掃三層。
    - **沒有 10 MB 上限**：壓縮檔多大都檢查，大小上限是伺服器自己的 MaxFileSize（預設 50 MB）。解壓縮的工作量有預算（也是 MaxFileSize），預算用完整包拒絕。
    - **Zip bomb 檢查**：解壓縮之前先讀 Central Directory，加總宣告的解壓後大小、算整包壓縮比；總大小超過 1 GB 或壓縮比超過 100:1 就整包拒絕，回傳專用的拒絕訊息，log 另外帶總大小跟壓縮比。巢狀炸彈每層各算各的。中央目錄說謊（宣告的大小跟實際不符）時，讀 entry 會失敗，整包一樣拒絕；預算則是第二道防線。
+   - **讀不到的 entry 直接跳過**：加密的 entry、壓縮演算法不支援、解壓縮失敗的 entry 不會因此整包拒絕（內容看不到，但檔名照樣比副檔名，加密包裡藏 `.exe` 檔名還是擋）；中央目錄說謊（宣告的大小跟實際內容不符）是另一回事，整包拒絕。
 
 5. **細緻豁免機制**
    - 支援系統管理員（System Admins）免受限制。
@@ -59,11 +60,33 @@
 | **Block HTML content** | `BlockHTML` | `true` | 前 512 byte 像 HTML 頁面就擋 |
 | **Block non-ZIP archive content** | `BlockArchives` | `true` | 內容是 RAR、7z、CAB 就擋（認魔數，不解壓縮；ZIP 不算在這裡） |
 | **Inspect Inside ZIP Archives** | `InspectZipArchives` | `true` | 是否掃描 ZIP 壓縮包內部的檔案名稱與內容，含 zip bomb 檢查 |
-| **Blocked Extensions** | `BlockedExtensions` | `exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm` | 封鎖的副檔名清單（逗號分隔，不分大小寫） |
+| **Blocked Extensions** | `BlockedExtensions` | `exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg` | 封鎖的副檔名清單（逗號分隔，不分大小寫） |
 | **Allowed Extensions** | `AllowedExtensions` | `pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip` | 白名單模式下允許的副檔名清單 |
+| **Per-Channel Extension Rules** | `ChannelRules` | `""` | 頻道專屬副檔名規則（JSON，key 是頻道 ID，value 是 mode + extensions；沒寫到的頻道走全站規則） |
 | **Exempt System Administrators** | `AllowSystemAdmins` | `true` | 系統管理員是否豁免檔案上傳限制 |
 | **Exempt Channel IDs** | `ExemptChannelIDs` | `""` | 豁免檢查的頻道 ID（逗號分隔） |
 | **Custom Rejection Message** | `CustomRejectMessage` | `""`（留空自動依使用者語系呈現繁中或英文） | 阻擋時向使用者呈現的自訂錯誤訊息（留空啟用自動多語系；zip bomb 不走這個模板） |
+
+### 頻道專屬副檔名規則（`ChannelRules`）
+
+全站規則之外，可以針對單一頻道設定自己的副檔名規則，蓋過全站規則。設定是一份 JSON，key 是頻道 ID，value 只有 `mode`（`blacklist` 或 `whitelist`）跟 `extensions` 兩個欄位：
+
+```json
+{
+  "a1b2c3d4e5f6g7h8i9j0k1l2m3": {
+    "mode": "whitelist",
+    "extensions": ["pdf", "docx", "png"]
+  }
+}
+```
+
+- 頻道規則**整份取代**全站規則：上面這個頻道只准 pdf、docx、png，連全站白名單准的 txt 在這裡也擋；黑名單頻道沒列的副檔名，在這個頻道不會跟著擋，要擋的要自己列全。
+- 頻道規則只管副檔名那一關：智慧格式檢查、ZIP 內層檢查、zip bomb 照全站設定繼續跑，ZIP 內層 entry 的副檔名跟外層用同一份生效規則。
+- 優先順序：系統管理員豁免 > 頻道豁免（`ExemptChannelIDs`）> 頻道規則 > 全站規則。
+- 頻道 ID 在想設定的頻道裡打 `/fileblocker status` 就能抄到，status 也會顯示這個頻道現在生效的是哪一份規則。
+- 私訊跟群組訊息不逐一設定，一律走全站規則。
+- 寫錯的處理：整份 JSON 壞掉就全部頻道走全站；單一條規則壞掉（mode 不對、extensions 缺漏或空陣列）只忽略那一條，該頻道掉回全站；寫錯都會記一筆 LogWarn。
+- `/fileblocker test` 只比全站規則，不對頻道規則試算。
 
 ---
 

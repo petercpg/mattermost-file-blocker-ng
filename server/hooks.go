@@ -64,9 +64,23 @@ func (p *Plugin) FileWillBeUploaded(
 		}
 	}
 
+	// 3. Per-channel extension rule (spec §4 step 4): a channel rule replaces
+	// only the extension check — mode and list — for this channel. Every
+	// other enabled check (smart format, ZIP inner inspection, zip bomb)
+	// still runs under the global toggles. Channels without a rule, and
+	// bulk-import uploads with no ChannelId, keep the global rules.
+	if rule, ok := p.channelRuleFor(info.ChannelId); ok {
+		cfg.Mode = rule.Mode
+		if rule.Mode == filter.ModeWhitelist {
+			cfg.AllowedExtensions = rule.Extensions
+		} else {
+			cfg.BlockedExtensions = rule.Extensions
+		}
+	}
+
 	userLocale := p.userLocale(info.CreatorId)
 
-	// 3. Read file content, but only when a content check is enabled.
+	// 4. Read file content, but only when a content check is enabled.
 	// Extension-only mode never touches the stream: no bytes are read and
 	// no ReadFile fallback runs. The stream may be empty even for a
 	// non-empty file: on the upload-session path the server closes the file
@@ -141,19 +155,19 @@ func (p *Plugin) FileWillBeUploaded(
 		}
 	}
 
-	// 4. Validate file against policies
+	// 5. Validate file against policies
 	result := filter.ValidateFile(info.Name, content, cfg, zipInspector)
 	if result.Allowed {
 		return nil, ""
 	}
 
-	// 5. Localize rejection reason
+	// 6. Localize rejection reason
 	localizedReason := result.Reason
 	if result.ReasonKey != "" {
 		localizedReason = i18n.T(userLocale, result.ReasonKey, result.ReasonArgs)
 	}
 
-	// 6. File is rejected: Audit logging. A zip bomb carries its numbers
+	// 7. File is rejected: Audit logging. A zip bomb carries its numbers
 	// in the log entry as well.
 	logArgs := []interface{}{
 		"filename", info.Name,
@@ -171,13 +185,13 @@ func (p *Plugin) FileWillBeUploaded(
 	}
 	p.API.LogWarn("File upload blocked by security policy", logArgs...)
 
-	// 7. A zip bomb gets its own distinct rejection message, separate from
+	// 8. A zip bomb gets its own distinct rejection message, separate from
 	// the general rejection message (custom template or localized default).
 	if result.ZipBomb {
 		return nil, localizedReason
 	}
 
-	// 8. Format user rejection message (falls back to localized default if CustomRejectMessage is empty)
+	// 9. Format user rejection message (falls back to localized default if CustomRejectMessage is empty)
 	rejectMsg := FormatRejectMessage(
 		config.CustomRejectMessage,
 		info.Name,

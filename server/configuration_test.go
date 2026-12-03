@@ -4,7 +4,10 @@ import (
 	"testing"
 
 	"github.com/mattermost/mattermost-file-blocker-ng/server/filter"
+	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 func TestFormatRejectMessage(t *testing.T) {
@@ -52,8 +55,8 @@ func TestBuildCheckConfig(t *testing.T) {
 }
 
 func TestDefaultConfiguration(t *testing.T) {
-	// v2 defaults: smart detection off, and msi/iso/img/svg are no longer
-	// in the default denylist.
+	// v2 defaults: smart detection off, and msi/iso/img are no longer
+	// in the default denylist (svg was added back 2026-12-03).
 	p := &Plugin{}
 	cfg := p.getConfiguration()
 	assert.True(t, cfg.EnableBlocker)
@@ -66,12 +69,206 @@ func TestDefaultConfiguration(t *testing.T) {
 	assert.True(t, cfg.InspectZipArchives)
 
 	denied := p.BuildCheckConfig().BlockedExtensions
-	for _, ext := range []string{"msi", "iso", "img", "svg"} {
+	for _, ext := range []string{"msi", "iso", "img"} {
 		_, blocked := denied[ext]
 		assert.False(t, blocked, "extension %s must not be in the default denylist", ext)
 	}
-	for _, ext := range []string{"exe", "bat", "html", "docm", "jar", "chm"} {
+	for _, ext := range []string{"exe", "bat", "html", "docm", "jar", "chm", "svg"} {
 		_, blocked := denied[ext]
 		assert.True(t, blocked, "extension %s must stay in the default denylist", ext)
 	}
+}
+
+func TestParseChannelRules(t *testing.T) {
+	set := func(exts ...string) map[string]struct{} {
+		m := make(map[string]struct{}, len(exts))
+		for _, e := range exts {
+			m[e] = struct{}{}
+		}
+		return m
+	}
+
+	tests := []struct {
+		name      string
+		raw       string
+		want      map[string]ChannelRule
+		wantWarns int
+	}{
+		{"empty string", "", map[string]ChannelRule{}, 0},
+		{"whitespace only", "  \n ", map[string]ChannelRule{}, 0},
+		{
+			"whitelist with messy extensions is normalized",
+			`{"chan1": {"mode": "whitelist", "extensions": [".PDF", " pdf ", "pdf", "docx"]}}`,
+			map[string]ChannelRule{"chan1": {Mode: filter.ModeWhitelist, Extensions: set("pdf", "docx")}},
+			0,
+		},
+		{
+			"mode is case-insensitive",
+			`{"chan1": {"mode": "Blacklist", "extensions": ["exe"]}}`,
+			map[string]ChannelRule{"chan1": {Mode: filter.ModeBlacklist, Extensions: set("exe")}},
+			0,
+		},
+		{
+			"unknown fields are ignored",
+			`{"chan1": {"mode": "whitelist", "extensions": ["pdf"], "note": "images only"}}`,
+			map[string]ChannelRule{"chan1": {Mode: filter.ModeWhitelist, Extensions: set("pdf")}},
+			0,
+		},
+		{
+			"name is kept and does not affect validation",
+			`{"chan1": {"name": "Legal", "mode": "whitelist", "extensions": ["pdf"]}}`,
+			map[string]ChannelRule{"chan1": {Mode: filter.ModeWhitelist, Extensions: set("pdf"), Name: "Legal"}},
+			0,
+		},
+		{
+			"name on an invalid rule does not rescue it",
+			`{"chan1": {"name": "Legal", "mode": "allow", "extensions": ["pdf"]}}`,
+			map[string]ChannelRule{}, 1,
+		},
+		{
+			"duplicate channel key keeps the last one",
+			`{"chan1": {"mode": "blacklist", "extensions": ["exe"]}, "chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`,
+			map[string]ChannelRule{"chan1": {Mode: filter.ModeWhitelist, Extensions: set("pdf")}},
+			0,
+		},
+		{"broken whole document", `{"chan1": `, map[string]ChannelRule{}, 1},
+		{"document is an array", `[]`, map[string]ChannelRule{}, 1},
+		{
+			"bad mode",
+			`{"chan1": {"mode": "allow", "extensions": ["pdf"]}}`,
+			map[string]ChannelRule{}, 1,
+		},
+		{
+			"missing mode",
+			`{"chan1": {"extensions": ["pdf"]}}`,
+			map[string]ChannelRule{}, 1,
+		},
+		{
+			"missing extensions",
+			`{"chan1": {"mode": "blacklist"}}`,
+			map[string]ChannelRule{}, 1,
+		},
+		{
+			"extensions not an array",
+			`{"chan1": {"mode": "blacklist", "extensions": "pdf"}}`,
+			map[string]ChannelRule{}, 1,
+		},
+		{
+			"empty extensions array is a valid empty rule",
+			`{"chan1": {"mode": "blacklist", "extensions": []}}`,
+			map[string]ChannelRule{"chan1": {Mode: filter.ModeBlacklist, Extensions: set()}},
+			0,
+		},
+		{
+			"empty whitelist array is a valid empty rule",
+			`{"chan1": {"mode": "whitelist", "extensions": []}}`,
+			map[string]ChannelRule{"chan1": {Mode: filter.ModeWhitelist, Extensions: set()}},
+			0,
+		},
+		{
+			"extensions that normalize to nothing is a valid empty rule",
+			`{"chan1": {"mode": "blacklist", "extensions": [".", "  "]}}`,
+			map[string]ChannelRule{"chan1": {Mode: filter.ModeBlacklist, Extensions: set()}},
+			0,
+		},
+		{
+			"value is not an object",
+			`{"chan1": "whitelist"}`,
+			map[string]ChannelRule{}, 1,
+		},
+		{
+			"one bad entry does not poison the good one",
+			`{"bad": {"mode": "nope", "extensions": ["pdf"]}, "good": {"mode": "whitelist", "extensions": ["pdf"]}}`,
+			map[string]ChannelRule{"good": {Mode: filter.ModeWhitelist, Extensions: set("pdf")}},
+			1,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, warnings := parseChannelRules(tc.raw)
+			assert.Equal(t, tc.want, got)
+			assert.Len(t, warnings, tc.wantWarns)
+		})
+	}
+}
+
+func TestChannelRuleFor(t *testing.T) {
+	p := &Plugin{}
+	p.setConfiguration(&Configuration{
+		ChannelRules: `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`,
+	})
+
+	rule, ok := p.channelRuleFor("chan1")
+	assert.True(t, ok)
+	assert.Equal(t, filter.ModeWhitelist, rule.Mode)
+	_, hasPDF := rule.Extensions["pdf"]
+	assert.True(t, hasPDF)
+
+	_, ok = p.channelRuleFor("chan2")
+	assert.False(t, ok, "a channel with no rule must fall back to the global rules")
+
+	_, ok = p.channelRuleFor("")
+	assert.False(t, ok, "an empty channel ID has no channel rule")
+}
+
+func TestChannelRuleFor_EmptyExtensions(t *testing.T) {
+	// An empty extensions array is a valid rule that resolves: a
+	// whitelist with no extensions blocks everything in the channel,
+	// a blacklist with no extensions blocks nothing. If the channel
+	// should follow the global rules, remove it from ChannelRules.
+	p := &Plugin{}
+	p.setConfiguration(&Configuration{
+		ChannelRules: `{
+			"chan-empty-allow": {"mode": "whitelist", "extensions": []},
+			"chan-empty-deny": {"mode": "blacklist", "extensions": []}
+		}`,
+	})
+
+	rule, ok := p.channelRuleFor("chan-empty-allow")
+	assert.True(t, ok, "an empty whitelist rule must resolve")
+	assert.Equal(t, filter.ModeWhitelist, rule.Mode)
+	assert.Empty(t, rule.Extensions)
+
+	rule, ok = p.channelRuleFor("chan-empty-deny")
+	assert.True(t, ok, "an empty blacklist rule must resolve")
+	assert.Equal(t, filter.ModeBlacklist, rule.Mode)
+	assert.Empty(t, rule.Extensions)
+}
+
+func TestOnConfigurationChange_ChannelRulesWarnings(t *testing.T) {
+	loadBadRules := func(api *plugintest.API) {
+		api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+			cfg := args.Get(0).(*Configuration)
+			*cfg = Configuration{
+				EnableBlocker: true,
+				ChannelRules:  `{"chan1": {"mode": "nope", "extensions": ["pdf"]}}`,
+			}
+		}).Return(nil)
+	}
+
+	// A bad entry is reported once at load time.
+	api := &plugintest.API{}
+	loadBadRules(api)
+	api.On("LogWarn", mock.Anything).Return()
+	p := &Plugin{}
+	p.API = api
+	require.NoError(t, p.OnConfigurationChange())
+	api.AssertCalled(t, "LogWarn", mock.Anything)
+	api.AssertExpectations(t)
+
+	// A valid setting logs nothing.
+	api = &plugintest.API{}
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		cfg := args.Get(0).(*Configuration)
+		*cfg = Configuration{
+			EnableBlocker: true,
+			ChannelRules:  `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`,
+		}
+	}).Return(nil)
+	p = &Plugin{}
+	p.API = api
+	require.NoError(t, p.OnConfigurationChange())
+	api.AssertNotCalled(t, "LogWarn", mock.Anything)
+	api.AssertExpectations(t)
 }
