@@ -18,9 +18,9 @@ const manifestStr = `
   "description": "Block file uploads based on configurable extensions and smart format checks to protect against malware and ClickFix attacks.",
   "homepage_url": "https://github.com/petercpg/mattermost-file-blocker-ng",
   "support_url": "https://github.com/petercpg/mattermost-file-blocker-ng/issues",
-  "release_notes_url": "https://github.com/petercpg/mattermost-file-blocker-ng/releases/tag/v0.2.0-dev1",
+  "release_notes_url": "https://github.com/petercpg/mattermost-file-blocker-ng/releases/tag/v0.2.0-dev2",
   "icon_path": "assets/icon.svg",
-  "version": "0.2.0-dev1",
+  "version": "0.2.0-dev2",
   "min_server_version": "11.7.0",
   "server": {
     "executables": {
@@ -173,6 +173,16 @@ const manifestStr = `
         "help_text": "Comma-separated list of permitted extensions when Whitelist Mode is selected (e.g. pdf, doc, docx, xls, png, jpg). Any extension not listed will be rejected.",
         "placeholder": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
         "default": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
+        "hosting": "",
+        "secret": false
+      },
+      {
+        "key": "ChannelRules",
+        "display_name": "Per-Channel Extension Rules:",
+        "type": "longtext",
+        "help_text": "JSON object mapping a channel ID to that channel's own extension rule, e.g. {\"<channel-id>\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}. A channel rule replaces the global mode and extension list for that channel entirely; it does not inherit the global list. Channels not listed keep using the global rules. Find a channel's ID with /fileblocker status inside that channel. A broken entry is ignored and that channel falls back to the global rules; if the whole JSON is broken, all channel rules are ignored. Problems are logged as warnings.",
+        "placeholder": "{\"channel-id\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}",
+        "default": "",
         "hosting": "",
         "secret": false
       },

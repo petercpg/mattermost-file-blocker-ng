@@ -111,9 +111,23 @@ func (p *Plugin) FileWillBeUploaded(
 		}
 	}
 
+	// 3. Per-channel extension rule (spec §4 step 3): a channel rule replaces
+	// only the extension check — mode and list — for this channel. Every
+	// other enabled check (smart format, ZIP inner inspection, zip bomb)
+	// still runs under the global toggles. Channels without a rule, and
+	// bulk-import uploads with no ChannelId, keep the global rules.
+	if rule, ok := p.channelRuleFor(info.ChannelId); ok {
+		cfg.Mode = rule.Mode
+		if rule.Mode == filter.ModeWhitelist {
+			cfg.AllowedExtensions = rule.Extensions
+		} else {
+			cfg.BlockedExtensions = rule.Extensions
+		}
+	}
+
 	userLocale := p.userLocale(info.CreatorId)
 
-	// 3. Short-circuit: the filename-extension verdict needs no bytes at
+	// Short-circuit: the filename-extension verdict needs no bytes at
 	// all, so it runs before the stream is touched. A blocked name is
 	// rejected here with 0 bytes read and no call to storage. This uses
 	// the same helper as ValidateFile step 1, so the two cannot drift.

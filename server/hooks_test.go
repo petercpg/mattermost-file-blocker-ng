@@ -845,3 +845,261 @@ func TestFileWillBeUploaded_EncryptedArchivesToggleOff(t *testing.T) {
 	assert.Empty(t, rejectMsg, "an encrypted 7z must pass with the toggle off")
 	api.AssertExpectations(t)
 }
+
+// channelTestConfig returns an extension-only blacklist config for
+// channel-rule tests: no content is read, so only the extension layer
+// decides.
+func channelTestConfig() *Configuration {
+	return &Configuration{
+		EnableBlocker:        true,
+		FilterMode:           "blacklist",
+		BlockedExtensions:    "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg",
+		AllowedExtensions:    "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
+		EnableDeepInspection: false,
+		InspectZipArchives:   false,
+		AllowSystemAdmins:    false,
+	}
+}
+
+// extOnlyChannelPlugin builds a plugin with an extension-only config and a
+// mock API that answers GetUser. No GetConfig expectation is set:
+// extension-only uploads never ask for MaxFileSize, so the mock must not
+// require the call.
+func extOnlyChannelPlugin(t *testing.T, api *plugintest.API, cfg *Configuration) *Plugin {
+	t.Helper()
+	api.On("GetUser", mock.Anything).Return(nonAdminUser(), nil)
+	p := &Plugin{}
+	p.API = api
+	p.setConfiguration(cfg)
+	return p
+}
+
+// uploadInChannel runs the hook for a file in a channel and returns the
+// rejection message ("" means allowed).
+func uploadInChannel(t *testing.T, p *Plugin, name, channelID string, content []byte) string {
+	t.Helper()
+	info := &model.FileInfo{
+		Id: "file1", Name: name, Path: "20261203/" + name,
+		MimeType: "application/octet-stream", Size: int64(len(content)), CreatorId: "user1", ChannelId: channelID,
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(content), nil)
+	return rejectMsg
+}
+
+func TestFileWillBeUploaded_ChannelRules(t *testing.T) {
+	// Spec case 1: no channel rules at all, a blacklisted extension is
+	// blocked by the global rules, exactly as before.
+	t.Run("case 1: empty ChannelRules uses global rules", func(t *testing.T) {
+		api := &plugintest.API{}
+		p := extOnlyChannelPlugin(t, api, channelTestConfig())
+		api.On("LogWarn", anyArgs(13)...).Return()
+		assert.NotEmpty(t, uploadInChannel(t, p, "a.exe", "chan1", nil))
+		api.AssertExpectations(t)
+	})
+
+	// Spec cases 2-3: the channel runs a whitelist that only allows pdf.
+	// a.pdf passes; a.txt is blocked even though the global whitelist
+	// allows txt — the channel rule replaces the global list entirely.
+	t.Run("case 2: channel whitelist allows a listed file", func(t *testing.T) {
+		cfg := channelTestConfig()
+		cfg.FilterMode = "whitelist"
+		cfg.ChannelRules = `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`
+		api := &plugintest.API{}
+		p := extOnlyChannelPlugin(t, api, cfg)
+		assert.Empty(t, uploadInChannel(t, p, "a.pdf", "chan1", nil))
+		api.AssertExpectations(t)
+	})
+
+	t.Run("case 3: channel whitelist blocks a globally allowed file", func(t *testing.T) {
+		cfg := channelTestConfig()
+		cfg.FilterMode = "whitelist"
+		cfg.ChannelRules = `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`
+		api := &plugintest.API{}
+		p := extOnlyChannelPlugin(t, api, cfg)
+		api.On("LogWarn", anyArgs(13)...).Return()
+		assert.NotEmpty(t, uploadInChannel(t, p, "a.txt", "chan1", nil))
+		api.AssertExpectations(t)
+	})
+
+	// Spec cases 4-5: the channel blacklist only adds zip. a.zip is
+	// blocked by the channel rule, but a.exe is allowed: the channel list
+	// replaces the global list, it does not inherit it.
+	t.Run("case 4: channel blacklist adds zip", func(t *testing.T) {
+		cfg := channelTestConfig()
+		cfg.ChannelRules = `{"chan1": {"mode": "blacklist", "extensions": ["zip"]}}`
+		api := &plugintest.API{}
+		p := extOnlyChannelPlugin(t, api, cfg)
+		api.On("LogWarn", anyArgs(13)...).Return()
+		assert.NotEmpty(t, uploadInChannel(t, p, "a.zip", "chan1", nil))
+		api.AssertExpectations(t)
+	})
+
+	t.Run("case 5: channel blacklist does not inherit the global list", func(t *testing.T) {
+		cfg := channelTestConfig()
+		cfg.ChannelRules = `{"chan1": {"mode": "blacklist", "extensions": ["zip"]}}`
+		api := &plugintest.API{}
+		p := extOnlyChannelPlugin(t, api, cfg)
+		assert.Empty(t, uploadInChannel(t, p, "a.exe", "chan1", nil), "exe is in the global blacklist but not in the channel blacklist")
+		api.AssertExpectations(t)
+	})
+
+	// Spec case 6: a channel in both the exemption list and ChannelRules
+	// is exempt — the exemption wins.
+	t.Run("case 6: channel exemption wins over a channel rule", func(t *testing.T) {
+		cfg := channelTestConfig()
+		cfg.ExemptChannelIDs = "chan1"
+		cfg.ChannelRules = `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`
+		api := &plugintest.API{}
+		api.On("LogDebug", anyArgs(5)...).Return()
+		p := &Plugin{}
+		p.API = api
+		p.setConfiguration(cfg)
+		assert.Empty(t, uploadInChannel(t, p, "a.exe", "chan1", nil))
+		api.AssertExpectations(t)
+	})
+
+	// Spec case 7: a system admin in a channel with rules is exempt when
+	// AllowSystemAdmins is on.
+	t.Run("case 7: system admin bypass wins over a channel rule", func(t *testing.T) {
+		cfg := channelTestConfig()
+		cfg.AllowSystemAdmins = true
+		cfg.ChannelRules = `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`
+		admin := &model.User{Id: "admin1", Username: "admin", Locale: "en", Roles: "system_admin"}
+		api := &plugintest.API{}
+		api.On("GetUser", mock.Anything).Return(admin, nil)
+		api.On("LogDebug", anyArgs(5)...).Return()
+		p := &Plugin{}
+		p.API = api
+		p.setConfiguration(cfg)
+		assert.Empty(t, uploadInChannel(t, p, "a.exe", "chan1", nil))
+		api.AssertExpectations(t)
+	})
+
+	// Spec case 8: a DM has no channel rule, so the global rules apply.
+	t.Run("case 8: DM follows the global rules", func(t *testing.T) {
+		cfg := channelTestConfig()
+		cfg.ChannelRules = `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`
+		api := &plugintest.API{}
+		p := extOnlyChannelPlugin(t, api, cfg)
+		api.On("LogWarn", anyArgs(13)...).Return()
+		assert.NotEmpty(t, uploadInChannel(t, p, "a.exe", "dm-channel", nil))
+		api.AssertExpectations(t)
+	})
+
+	// Spec case 9: the whole ChannelRules JSON is broken, so every channel
+	// falls back to the global rules.
+	t.Run("case 9: broken ChannelRules JSON falls back to global", func(t *testing.T) {
+		cfg := channelTestConfig()
+		cfg.ChannelRules = `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]`
+		api := &plugintest.API{}
+		p := extOnlyChannelPlugin(t, api, cfg)
+		api.On("LogWarn", anyArgs(13)...).Return()
+		assert.NotEmpty(t, uploadInChannel(t, p, "a.exe", "chan1", nil), "exe is blocked by the global blacklist")
+		assert.Empty(t, uploadInChannel(t, p, "a.txt", "chan1", nil), "txt is allowed by the global blacklist")
+		api.AssertExpectations(t)
+	})
+
+	// Spec case 10: one bad entry and one good entry. The bad channel
+	// falls back to the global rules; the good channel uses its own rule.
+	t.Run("case 10: bad entry falls back, good entry applies", func(t *testing.T) {
+		cfg := channelTestConfig()
+		cfg.ChannelRules = `{
+			"chan-bad": {"mode": "allow", "extensions": ["pdf"]},
+			"chan-good": {"mode": "whitelist", "extensions": ["pdf"]}
+		}`
+		api := &plugintest.API{}
+		p := extOnlyChannelPlugin(t, api, cfg)
+		api.On("LogWarn", anyArgs(13)...).Return()
+		assert.NotEmpty(t, uploadInChannel(t, p, "a.exe", "chan-bad", nil), "bad rule falls back to the global blacklist")
+		assert.NotEmpty(t, uploadInChannel(t, p, "a.txt", "chan-good", nil), "good channel rule blocks txt")
+		assert.Empty(t, uploadInChannel(t, p, "a.pdf", "chan-good", nil))
+		api.AssertExpectations(t)
+	})
+
+	// Spec case 12: an empty extensions array is read literally, not
+	// treated as a bad rule. A whitelist with no extensions blocks
+	// every file in the channel; a blacklist with no extensions blocks
+	// none. If the channel should follow the global rules, remove it
+	// from ChannelRules.
+	t.Run("case 12: empty whitelist blocks everything in the channel", func(t *testing.T) {
+		cfg := channelTestConfig()
+		cfg.ChannelRules = `{"chan1": {"mode": "whitelist", "extensions": []}}`
+		api := &plugintest.API{}
+		p := extOnlyChannelPlugin(t, api, cfg)
+		api.On("LogWarn", anyArgs(13)...).Return()
+		assert.NotEmpty(t, uploadInChannel(t, p, "a.pdf", "chan1", nil), "pdf is globally allowed but the empty channel whitelist blocks it")
+		assert.NotEmpty(t, uploadInChannel(t, p, "a.txt", "chan1", nil))
+		api.AssertExpectations(t)
+	})
+
+	t.Run("case 12: empty blacklist blocks nothing in the channel", func(t *testing.T) {
+		cfg := channelTestConfig()
+		cfg.ChannelRules = `{"chan1": {"mode": "blacklist", "extensions": []}}`
+		api := &plugintest.API{}
+		p := extOnlyChannelPlugin(t, api, cfg)
+		assert.Empty(t, uploadInChannel(t, p, "a.exe", "chan1", nil), "exe is in the global blacklist but the empty channel blacklist blocks nothing")
+		api.AssertExpectations(t)
+	})
+
+	// Spec case 13: a PE renamed to .pdf passes the channel whitelist's
+	// extension check but is still blocked by smart format detection.
+	t.Run("case 13: channel rule passes only the extension check", func(t *testing.T) {
+		cfg := fullCheckConfig()
+		cfg.ChannelRules = `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`
+		api := &plugintest.API{}
+		p := pluginWithConfig(t, api, cfg, 50<<20)
+		api.On("LogWarn", anyArgs(13)...).Return()
+		pe := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
+		assert.NotEmpty(t, uploadInChannel(t, p, "a.pdf", "chan1", pe), "disguised PE must be blocked by deep inspection")
+		api.AssertExpectations(t)
+	})
+
+	// Spec case 14: ZIP inner entries use the same effective rule as the
+	// outer file. The entry extension is blocked only by the channel rule,
+	// not by the global list — and the same archive is allowed in a
+	// channel without a rule.
+	t.Run("case 14: ZIP inner entries follow the channel rule", func(t *testing.T) {
+		cfg := fullCheckConfig()
+		cfg.ChannelRules = `{"chan1": {"mode": "blacklist", "extensions": ["dat"]}}`
+		zipBytes := buildTestZip(t, map[string][]byte{"data.dat": []byte("fake data")})
+
+		api := &plugintest.API{}
+		p := pluginWithConfig(t, api, cfg, 50<<20)
+		api.On("LogWarn", anyArgs(13)...).Return()
+		assert.NotEmpty(t, uploadInChannel(t, p, "archive.zip", "chan1", zipBytes))
+		api.AssertExpectations(t)
+
+		api = &plugintest.API{}
+		p = pluginWithConfig(t, api, cfg, 50<<20)
+		assert.Empty(t, uploadInChannel(t, p, "archive.zip", "chan2", zipBytes), "the global list does not block dat")
+		api.AssertExpectations(t)
+	})
+
+	// Spec case 17: bulk-import uploads have no ChannelId, so no channel
+	// rule applies and the fail-closed rules do not reject them.
+	t.Run("case 17: import uploads ignore channel rules", func(t *testing.T) {
+		cfg := channelTestConfig()
+		cfg.ChannelRules = `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`
+		api := &plugintest.API{}
+		p := extOnlyChannelPlugin(t, api, cfg)
+		api.On("LogWarn", anyArgs(13)...).Return()
+		assert.Empty(t, uploadInChannel(t, p, "a.txt", "", nil), "import follows the global rules")
+		assert.NotEmpty(t, uploadInChannel(t, p, "a.exe", "", nil), "import is still blocked by the global blacklist")
+		api.AssertExpectations(t)
+	})
+
+	t.Run("case 17: import is not fail-closed by channel rules", func(t *testing.T) {
+		cfg := fullCheckConfig()
+		cfg.ChannelRules = `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`
+		api := &plugintest.API{}
+		p := pluginWithConfig(t, api, cfg, 50<<20)
+		api.On("ReadFile", mock.Anything).Return([]byte(nil), model.NewAppError("ReadFile", "file not found", nil, "", 0))
+		info := &model.FileInfo{
+			Id: "file1", Name: "import.jsonl", Path: "import/file1_import.jsonl",
+			MimeType: "application/octet-stream", Size: 1024, CreatorId: "user1", ChannelId: "",
+		}
+		_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(nil), nil)
+		assert.Empty(t, rejectMsg, "bulk-import uploads must not be rejected by the fail-closed rule")
+		api.AssertExpectations(t)
+	})
+}

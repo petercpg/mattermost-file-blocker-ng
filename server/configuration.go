@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/mattermost/mattermost-file-blocker-ng/server/filter"
@@ -23,9 +24,30 @@ type Configuration struct {
 	MaxZipEntries          int    `json:"MaxZipEntries"`
 	BlockedExtensions      string `json:"BlockedExtensions"`
 	AllowedExtensions      string `json:"AllowedExtensions"`
+	ChannelRules           string `json:"ChannelRules"`
 	AllowSystemAdmins      bool   `json:"AllowSystemAdmins"`
 	ExemptChannelIDs       string `json:"ExemptChannelIDs"`
 	CustomRejectMessage    string `json:"CustomRejectMessage"`
+}
+
+// ChannelRule is one channel's own extension rule. It replaces the global
+// mode and extension list for that channel only; every other check still
+// runs under the global toggles. Name is a display-only label from the
+// "name" field, so an admin can tell channels apart without reading the
+// bare channel ID; it never affects matching or validation.
+type ChannelRule struct {
+	Mode       filter.FilterMode
+	Extensions map[string]struct{}
+	Name       string
+}
+
+// channelRuleJSON is the wire shape of one channel rule in ChannelRules.
+// Unknown fields are ignored, so new fields stay compatible. The optional
+// "name" field is kept as a display label only and never validated.
+type channelRuleJSON struct {
+	Mode       *string  `json:"mode"`
+	Extensions []string `json:"extensions"`
+	Name       *string  `json:"name"`
 }
 
 // Clone creates a shallow copy of the configuration.
@@ -79,8 +101,101 @@ func (p *Plugin) OnConfigurationChange() error {
 		return errors.Wrap(err, "failed to load plugin configuration")
 	}
 
+	// Validate the per-channel rules now, so a bad setting is reported once
+	// at load time instead of on every upload. Uploads themselves parse
+	// silently and fall back to the global rules (see channelRuleFor).
+	if _, warnings := parseChannelRules(configuration.ChannelRules); len(warnings) > 0 && p.API != nil {
+		for _, warning := range warnings {
+			p.API.LogWarn(warning)
+		}
+	}
+
 	p.setConfiguration(configuration)
 	return nil
+}
+
+// parseChannelRules parses the ChannelRules JSON setting into per-channel
+// rules. It is deliberately forgiving: a broken entry is skipped (with a
+// warning) and that channel falls back to the global rules; a broken whole
+// document is ignored the same way, so a bad setting can neither block
+// every upload nor let a blocked file through. An empty extensions array
+// is not broken: it is a valid rule read literally — a whitelist with no
+// extensions blocks every file in that channel, a blacklist with no
+// extensions blocks none. Only a missing extensions field is invalid.
+// It returns the usable rules and the warning messages for the caller to
+// log.
+func parseChannelRules(raw string) (map[string]ChannelRule, []string) {
+	rules := make(map[string]ChannelRule)
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return rules, nil
+	}
+
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		return rules, []string{"ChannelRules JSON is invalid, ignoring all channel rules"}
+	}
+
+	var warnings []string
+	for channelID, entry := range doc {
+		rule, ok, why := parseChannelRuleEntry(entry)
+		if !ok {
+			warnings = append(warnings, "Ignoring invalid channel rule for channel "+channelID+": "+why)
+			continue
+		}
+		rules[channelID] = rule
+	}
+	return rules, warnings
+}
+
+// parseChannelRuleEntry parses one channel rule. An empty extensions array
+// (or one that normalizes to nothing) is a valid rule with an empty set,
+// read literally by the extension check; a missing extensions field is
+// still invalid, as is a missing or unknown mode.
+func parseChannelRuleEntry(entry json.RawMessage) (ChannelRule, bool, string) {
+	var raw channelRuleJSON
+	if err := json.Unmarshal(entry, &raw); err != nil {
+		return ChannelRule{}, false, "rule must be an object with mode and extensions"
+	}
+	if raw.Mode == nil {
+		return ChannelRule{}, false, "missing mode"
+	}
+	var mode filter.FilterMode
+	switch {
+	case strings.EqualFold(*raw.Mode, string(filter.ModeBlacklist)):
+		mode = filter.ModeBlacklist
+	case strings.EqualFold(*raw.Mode, string(filter.ModeWhitelist)):
+		mode = filter.ModeWhitelist
+	default:
+		return ChannelRule{}, false, "mode must be blacklist or whitelist"
+	}
+	if raw.Extensions == nil {
+		return ChannelRule{}, false, "missing extensions"
+	}
+	exts := make(map[string]struct{})
+	for _, ext := range raw.Extensions {
+		if clean := filter.NormalizeExtension(ext); clean != "" {
+			exts[clean] = struct{}{}
+		}
+	}
+	name := ""
+	if raw.Name != nil {
+		name = *raw.Name
+	}
+	return ChannelRule{Mode: mode, Extensions: exts, Name: name}, true, ""
+}
+
+// channelRuleFor returns the channel's own extension rule, if one is
+// configured and valid. It parses the current ChannelRules setting on every
+// call, so a change in the System Console applies to the next upload without
+// a restart. An empty channel ID (bulk import) has no channel rule.
+func (p *Plugin) channelRuleFor(channelID string) (ChannelRule, bool) {
+	if channelID == "" {
+		return ChannelRule{}, false
+	}
+	rules, _ := parseChannelRules(p.getConfiguration().ChannelRules)
+	rule, ok := rules[channelID]
+	return rule, ok
 }
 
 // BuildCheckConfig builds an optimized filter.CheckConfig from current settings.

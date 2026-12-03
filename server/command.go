@@ -66,7 +66,7 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 
 	switch subcommand {
 	case "status":
-		return p.handleCommandStatus(locale), nil
+		return p.handleCommandStatus(args.ChannelId, locale), nil
 	case "test":
 		if len(fields) < 3 {
 			return &model.CommandResponse{
@@ -75,7 +75,7 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 			}, nil
 		}
 		filename := fields[2]
-		return p.handleCommandTest(filename, locale), nil
+		return p.handleCommandTest(args.ChannelId, filename, locale), nil
 	case "help":
 		fallthrough
 	default:
@@ -83,7 +83,7 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 	}
 }
 
-func (p *Plugin) handleCommandStatus(locale string) *model.CommandResponse {
+func (p *Plugin) handleCommandStatus(channelID, locale string) *model.CommandResponse {
 	config := p.getConfiguration()
 	cfg := p.BuildCheckConfig()
 
@@ -95,6 +95,23 @@ func (p *Plugin) handleCommandStatus(locale string) *model.CommandResponse {
 	modeText := i18n.T(locale, "cmd.status_mode_blacklist")
 	if cfg.Mode == filter.ModeWhitelist {
 		modeText = i18n.T(locale, "cmd.status_mode_whitelist")
+	}
+
+	// Effective extension rule for this channel: a channel exemption wins
+	// over a channel rule, which wins over the global rules.
+	ruleSource := i18n.T(locale, "cmd.source_global", map[string]string{"mode": modeText})
+	ruleName := ""
+	if channelID != "" {
+		if _, exempt := p.GetExemptChannelIDs()[channelID]; exempt {
+			ruleSource = i18n.T(locale, "cmd.source_exempt")
+		} else if rule, ok := p.channelRuleFor(channelID); ok {
+			ruleModeText := i18n.T(locale, "cmd.status_mode_blacklist")
+			if rule.Mode == filter.ModeWhitelist {
+				ruleModeText = i18n.T(locale, "cmd.status_mode_whitelist")
+			}
+			ruleSource = i18n.T(locale, "cmd.source_channel", map[string]string{"mode": ruleModeText})
+			ruleName = rule.Name
+		}
 	}
 
 	deepText := i18n.T(locale, "cmd.status_deep_off")
@@ -139,8 +156,7 @@ func (p *Plugin) handleCommandStatus(locale string) *model.CommandResponse {
 
 	title := i18n.T(locale, "cmd.status_title")
 
-	msg := fmt.Sprintf(
-		"%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n",
+	lines := []string{
 		title,
 		i18n.T(locale, "cmd.label_status", map[string]string{"value": status}),
 		i18n.T(locale, "cmd.label_mode", map[string]string{"value": modeText}),
@@ -150,7 +166,17 @@ func (p *Plugin) handleCommandStatus(locale string) *model.CommandResponse {
 		i18n.T(locale, "cmd.label_formats", map[string]string{"value": formatsText}),
 		i18n.T(locale, "cmd.label_zip", map[string]string{"value": zipText}),
 		i18n.T(locale, "cmd.label_admin", map[string]string{"value": adminExempt}),
-	)
+		i18n.T(locale, "cmd.label_channel_id", map[string]string{"value": channelID}),
+	}
+	// The channel name is the display-only label from the channel rule,
+	// so an admin can tell channels apart without reading the bare ID.
+	// It is shown only when the channel rule is the effective source.
+	if ruleName != "" {
+		lines = append(lines, i18n.T(locale, "cmd.label_channel_name", map[string]string{"value": ruleName}))
+	}
+	lines = append(lines, i18n.T(locale, "cmd.label_rule_source", map[string]string{"value": ruleSource}))
+
+	msg := strings.Join(lines, "\n") + "\n"
 
 	return &model.CommandResponse{
 		ResponseType: model.CommandResponseTypeEphemeral,
@@ -158,33 +184,80 @@ func (p *Plugin) handleCommandStatus(locale string) *model.CommandResponse {
 	}
 }
 
-func (p *Plugin) handleCommandTest(filename, locale string) *model.CommandResponse {
-	cfg := p.BuildCheckConfig()
-	result := filter.ValidateFile(filename, nil, cfg, nil)
-
-	var text string
+// renderTestResult renders one simulation (this channel or global) as the
+// verdict line plus the reason lines, so the admin sees why a file fails.
+func renderTestResult(heading, filename string, result filter.CheckResult, locale string) []string {
+	lines := []string{heading}
 	if result.Allowed {
-		title := i18n.T(locale, "cmd.test_allowed_title")
-		desc := i18n.T(locale, "cmd.test_allowed_desc", map[string]string{"filename": filename})
-		text = fmt.Sprintf("%s\n%s", title, desc)
-	} else {
-		title := i18n.T(locale, "cmd.test_blocked_title")
-		reason := result.Reason
-		if result.ReasonKey != "" {
-			reason = i18n.T(locale, result.ReasonKey, result.ReasonArgs)
-		}
-		text = fmt.Sprintf(
-			"%s\n%s\n%s\n%s\n",
-			title,
-			i18n.T(locale, "cmd.label_filename", map[string]string{"value": filename}),
-			i18n.T(locale, "cmd.label_violation", map[string]string{"value": result.Violation}),
-			i18n.T(locale, "cmd.label_reason", map[string]string{"value": reason}),
+		lines = append(lines,
+			i18n.T(locale, "cmd.test_verdict_allowed"),
+			i18n.T(locale, "cmd.test_allowed_desc", map[string]string{"filename": filename}),
 		)
+		return lines
 	}
+	reason := result.Reason
+	if result.ReasonKey != "" {
+		reason = i18n.T(locale, result.ReasonKey, result.ReasonArgs)
+	}
+	lines = append(lines,
+		i18n.T(locale, "cmd.test_verdict_blocked"),
+		i18n.T(locale, "cmd.label_filename", map[string]string{"value": filename}),
+		i18n.T(locale, "cmd.label_violation", map[string]string{"value": result.Violation}),
+		i18n.T(locale, "cmd.label_reason", map[string]string{"value": reason}),
+	)
+	return lines
+}
+
+func (p *Plugin) handleCommandTest(channelID, filename, locale string) *model.CommandResponse {
+	// An exempt channel skips every check, so the rule verdicts do not
+	// apply there: say so instead of simulating them.
+	if channelID != "" {
+		if _, exempt := p.GetExemptChannelIDs()[channelID]; exempt {
+			return &model.CommandResponse{
+				ResponseType: model.CommandResponseTypeEphemeral,
+				Text: fmt.Sprintf("%s\n%s\n",
+					i18n.T(locale, "cmd.test_title", map[string]string{"filename": filename}),
+					i18n.T(locale, "cmd.test_exempt"),
+				),
+			}
+		}
+	}
+
+	globalCfg := p.BuildCheckConfig()
+	globalResult := filter.ValidateFile(filename, nil, globalCfg, nil)
+
+	lines := []string{
+		i18n.T(locale, "cmd.test_title", map[string]string{"filename": filename}),
+	}
+
+	// The invoking channel's own rule, if it has one: simulate the upload
+	// under that rule too, so the admin sees why a file passes in one
+	// place and fails in another. A channel without a rule follows the
+	// global rules, so only the global result is shown.
+	if rule, ok := p.channelRuleFor(channelID); ok {
+		channelCfg := p.BuildCheckConfig()
+		channelCfg.Mode = rule.Mode
+		if rule.Mode == filter.ModeWhitelist {
+			channelCfg.AllowedExtensions = rule.Extensions
+		} else {
+			channelCfg.BlockedExtensions = rule.Extensions
+		}
+		channelResult := filter.ValidateFile(filename, nil, channelCfg, nil)
+		lines = append(lines, renderTestResult(
+			i18n.T(locale, "cmd.test_channel_heading"),
+			filename, channelResult, locale,
+		)...)
+	} else {
+		lines = append(lines, i18n.T(locale, "cmd.test_no_channel_rule"))
+	}
+	lines = append(lines, renderTestResult(
+		i18n.T(locale, "cmd.test_global_heading"),
+		filename, globalResult, locale,
+	)...)
 
 	return &model.CommandResponse{
 		ResponseType: model.CommandResponseTypeEphemeral,
-		Text:         text,
+		Text:         strings.Join(lines, "\n") + "\n",
 	}
 }
 

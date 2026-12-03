@@ -97,7 +97,7 @@ func buildOrderedZip(t *testing.T, entries []zipEntry) []byte {
 func s3ServerConfig(maxFileSize int64) *model.Config {
 	driver := "amazons3"
 	endpoint := "storage.googleapis.com"
-	bucket := "moea-bucket"
+	bucket := "test-bucket"
 	accessKey := "GOOG-ACCESS"
 	secretKey := "secret"
 	region := "asia-east1"
@@ -377,7 +377,7 @@ func TestPrefixedObjectKey(t *testing.T) {
 
 func TestBuildS3ClientValidation(t *testing.T) {
 	endpoint := "storage.googleapis.com"
-	bucket := "moea-bucket"
+	bucket := "test-bucket"
 	key := "GOOG-ACCESS"
 	secret := "secret"
 
