@@ -108,7 +108,7 @@
         "type": "text",
         "help_text": "Comma-separated list of file extensions to block (case-insensitive, e.g. exe, bat, cmd, sh, ps1, dll, lnk). Double extensions (e.g. .pdf.exe) are automatically inspected.",
         "placeholder": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm",
-        "default": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm"
+        "default": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg"
       },
       {
         "key": "AllowedExtensions",

@@ -115,6 +115,17 @@ func TestParseChannelRules(t *testing.T) {
 			0,
 		},
 		{
+			"name is kept and does not affect validation",
+			`{"chan1": {"name": "Legal", "mode": "whitelist", "extensions": ["pdf"]}}`,
+			map[string]ChannelRule{"chan1": {Mode: filter.ModeWhitelist, Extensions: set("pdf"), Name: "Legal"}},
+			0,
+		},
+		{
+			"name on an invalid rule does not rescue it",
+			`{"chan1": {"name": "Legal", "mode": "allow", "extensions": ["pdf"]}}`,
+			map[string]ChannelRule{}, 1,
+		},
+		{
 			"duplicate channel key keeps the last one",
 			`{"chan1": {"mode": "blacklist", "extensions": ["exe"]}, "chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`,
 			map[string]ChannelRule{"chan1": {Mode: filter.ModeWhitelist, Extensions: set("pdf")}},
@@ -143,14 +154,22 @@ func TestParseChannelRules(t *testing.T) {
 			map[string]ChannelRule{}, 1,
 		},
 		{
-			"empty extensions array is a bad rule",
+			"empty extensions array is a valid empty rule",
 			`{"chan1": {"mode": "blacklist", "extensions": []}}`,
-			map[string]ChannelRule{}, 1,
+			map[string]ChannelRule{"chan1": {Mode: filter.ModeBlacklist, Extensions: set()}},
+			0,
 		},
 		{
-			"extensions that normalize to nothing is a bad rule",
+			"empty whitelist array is a valid empty rule",
+			`{"chan1": {"mode": "whitelist", "extensions": []}}`,
+			map[string]ChannelRule{"chan1": {Mode: filter.ModeWhitelist, Extensions: set()}},
+			0,
+		},
+		{
+			"extensions that normalize to nothing is a valid empty rule",
 			`{"chan1": {"mode": "blacklist", "extensions": [".", "  "]}}`,
-			map[string]ChannelRule{}, 1,
+			map[string]ChannelRule{"chan1": {Mode: filter.ModeBlacklist, Extensions: set()}},
+			0,
 		},
 		{
 			"value is not an object",
@@ -191,6 +210,30 @@ func TestChannelRuleFor(t *testing.T) {
 
 	_, ok = p.channelRuleFor("")
 	assert.False(t, ok, "an empty channel ID has no channel rule")
+}
+
+func TestChannelRuleFor_EmptyExtensions(t *testing.T) {
+	// An empty extensions array is a valid rule that resolves: a
+	// whitelist with no extensions blocks everything in the channel,
+	// a blacklist with no extensions blocks nothing. If the channel
+	// should follow the global rules, remove it from ChannelRules.
+	p := &Plugin{}
+	p.setConfiguration(&Configuration{
+		ChannelRules: `{
+			"chan-empty-allow": {"mode": "whitelist", "extensions": []},
+			"chan-empty-deny": {"mode": "blacklist", "extensions": []}
+		}`,
+	})
+
+	rule, ok := p.channelRuleFor("chan-empty-allow")
+	assert.True(t, ok, "an empty whitelist rule must resolve")
+	assert.Equal(t, filter.ModeWhitelist, rule.Mode)
+	assert.Empty(t, rule.Extensions)
+
+	rule, ok = p.channelRuleFor("chan-empty-deny")
+	assert.True(t, ok, "an empty blacklist rule must resolve")
+	assert.Equal(t, filter.ModeBlacklist, rule.Mode)
+	assert.Empty(t, rule.Extensions)
 }
 
 func TestOnConfigurationChange_ChannelRulesWarnings(t *testing.T) {

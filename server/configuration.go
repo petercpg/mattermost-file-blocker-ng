@@ -30,17 +30,22 @@ type Configuration struct {
 
 // ChannelRule is one channel's own extension rule. It replaces the global
 // mode and extension list for that channel only; every other check still
-// runs under the global toggles.
+// runs under the global toggles. Name is a display-only label from the
+// "name" field, so an admin can tell channels apart without reading the
+// bare channel ID; it never affects matching or validation.
 type ChannelRule struct {
 	Mode       filter.FilterMode
 	Extensions map[string]struct{}
+	Name       string
 }
 
 // channelRuleJSON is the wire shape of one channel rule in ChannelRules.
-// Unknown fields are ignored, so new fields stay compatible.
+// Unknown fields are ignored, so new fields stay compatible. The optional
+// "name" field is kept as a display label only and never validated.
 type channelRuleJSON struct {
 	Mode       *string  `json:"mode"`
 	Extensions []string `json:"extensions"`
+	Name       *string  `json:"name"`
 }
 
 // Clone creates a shallow copy of the configuration.
@@ -109,8 +114,12 @@ func (p *Plugin) OnConfigurationChange() error {
 // rules. It is deliberately forgiving: a broken entry is skipped (with a
 // warning) and that channel falls back to the global rules; a broken whole
 // document is ignored the same way, so a bad setting can neither block
-// every upload nor let a blocked file through. It returns the usable rules
-// and the warning messages for the caller to log.
+// every upload nor let a blocked file through. An empty extensions array
+// is not broken: it is a valid rule read literally — a whitelist with no
+// extensions blocks every file in that channel, a blacklist with no
+// extensions blocks none. Only a missing extensions field is invalid.
+// It returns the usable rules and the warning messages for the caller to
+// log.
 func parseChannelRules(raw string) (map[string]ChannelRule, []string) {
 	rules := make(map[string]ChannelRule)
 	raw = strings.TrimSpace(raw)
@@ -135,6 +144,10 @@ func parseChannelRules(raw string) (map[string]ChannelRule, []string) {
 	return rules, warnings
 }
 
+// parseChannelRuleEntry parses one channel rule. An empty extensions array
+// (or one that normalizes to nothing) is a valid rule with an empty set,
+// read literally by the extension check; a missing extensions field is
+// still invalid, as is a missing or unknown mode.
 func parseChannelRuleEntry(entry json.RawMessage) (ChannelRule, bool, string) {
 	var raw channelRuleJSON
 	if err := json.Unmarshal(entry, &raw); err != nil {
@@ -161,10 +174,11 @@ func parseChannelRuleEntry(entry json.RawMessage) (ChannelRule, bool, string) {
 			exts[clean] = struct{}{}
 		}
 	}
-	if len(exts) == 0 {
-		return ChannelRule{}, false, "extensions is empty"
+	name := ""
+	if raw.Name != nil {
+		name = *raw.Name
 	}
-	return ChannelRule{Mode: mode, Extensions: exts}, true, ""
+	return ChannelRule{Mode: mode, Extensions: exts, Name: name}, true, ""
 }
 
 // channelRuleFor returns the channel's own extension rule, if one is

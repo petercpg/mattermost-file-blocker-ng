@@ -641,15 +641,28 @@ func TestFileWillBeUploaded_ChannelRules(t *testing.T) {
 		api.AssertExpectations(t)
 	})
 
-	// Spec case 12: an empty extensions array is a bad rule, so the
-	// channel falls back to the global rules.
-	t.Run("case 12: empty extensions array is ignored", func(t *testing.T) {
+	// Spec case 12: an empty extensions array is read literally, not
+	// treated as a bad rule. A whitelist with no extensions blocks
+	// every file in the channel; a blacklist with no extensions blocks
+	// none. If the channel should follow the global rules, remove it
+	// from ChannelRules.
+	t.Run("case 12: empty whitelist blocks everything in the channel", func(t *testing.T) {
+		cfg := channelTestConfig()
+		cfg.ChannelRules = `{"chan1": {"mode": "whitelist", "extensions": []}}`
+		api := &plugintest.API{}
+		p := extOnlyChannelPlugin(t, api, cfg)
+		api.On("LogWarn", anyArgs(13)...).Return()
+		assert.NotEmpty(t, uploadInChannel(t, p, "a.pdf", "chan1", nil), "pdf is globally allowed but the empty channel whitelist blocks it")
+		assert.NotEmpty(t, uploadInChannel(t, p, "a.txt", "chan1", nil))
+		api.AssertExpectations(t)
+	})
+
+	t.Run("case 12: empty blacklist blocks nothing in the channel", func(t *testing.T) {
 		cfg := channelTestConfig()
 		cfg.ChannelRules = `{"chan1": {"mode": "blacklist", "extensions": []}}`
 		api := &plugintest.API{}
 		p := extOnlyChannelPlugin(t, api, cfg)
-		api.On("LogWarn", anyArgs(13)...).Return()
-		assert.NotEmpty(t, uploadInChannel(t, p, "a.exe", "chan1", nil), "empty rule falls back to the global blacklist")
+		assert.Empty(t, uploadInChannel(t, p, "a.exe", "chan1", nil), "exe is in the global blacklist but the empty channel blacklist blocks nothing")
 		api.AssertExpectations(t)
 	})
 

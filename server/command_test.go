@@ -40,18 +40,22 @@ func TestExecuteCommand(t *testing.T) {
 	// Smart detection is off in this config, so the formats line shows off.
 	assert.Contains(t, resp.Text, "Format Checks")
 
-	// 2. Test command - blocked file
+	// 2. Test command - blocked file. No channel in the args, so there is
+	// no channel rule: only the global result is shown, with the reason.
 	resp, appErr = p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", Command: "/fileblocker test malware.bat"})
 	assert.Nil(t, appErr)
 	assert.NotNil(t, resp)
-	assert.Contains(t, resp.Text, "Test Result: Upload Blocked")
+	assert.Contains(t, resp.Text, "Upload Blocked")
 	assert.Contains(t, resp.Text, ".bat")
+	assert.Contains(t, resp.Text, "no own rule")
+	assert.Contains(t, resp.Text, "is in the denylist")
 
 	// 3. Test command - allowed file
 	resp, appErr = p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", Command: "/fileblocker test document.pdf"})
 	assert.Nil(t, appErr)
 	assert.NotNil(t, resp)
-	assert.Contains(t, resp.Text, "Test Result: Upload Allowed")
+	assert.Contains(t, resp.Text, "Upload Allowed")
+	assert.Contains(t, resp.Text, "no own rule")
 
 	// 4. Test command - missing argument
 	resp, appErr = p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", Command: "/fileblocker test"})
@@ -126,7 +130,8 @@ func TestExecuteCommand_StatusChannelRuleSource(t *testing.T) {
 		BlockedExtensions: "exe, bat, sh",
 		ExemptChannelIDs:  "chan-exempt",
 		ChannelRules: `{
-			"chan-rule": {"mode": "whitelist", "extensions": ["pdf", "png"]}
+			"chan-rule": {"mode": "whitelist", "extensions": ["pdf", "png"]},
+			"chan-named": {"name": "Legal", "mode": "whitelist", "extensions": ["pdf"]}
 		}`,
 	})
 	c := &plugin.Context{}
@@ -138,6 +143,19 @@ func TestExecuteCommand_StatusChannelRuleSource(t *testing.T) {
 	assert.Contains(t, resp.Text, "chan-rule")
 	assert.Contains(t, resp.Text, "Channel rule")
 	assert.Contains(t, resp.Text, "Allowlist")
+	assert.NotContains(t, resp.Text, "Channel name", "a rule without a name shows no name line")
+
+	// A channel rule with a name shows the name next to the rule source.
+	resp, appErr = p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", ChannelId: "chan-named", Command: "/fileblocker status"})
+	assert.Nil(t, appErr)
+	assert.NotNil(t, resp)
+	assert.Contains(t, resp.Text, "chan-named")
+	assert.Contains(t, resp.Text, "Channel rule")
+	assert.Contains(t, resp.Text, "Channel name")
+	assert.Contains(t, resp.Text, "Legal")
+	zhNamed := p.handleCommandStatus("chan-named", "zh-TW")
+	assert.Contains(t, zhNamed.Text, "頻道名稱")
+	assert.Contains(t, zhNamed.Text, "Legal")
 
 	// Case 16: a channel with no rule shows the global rule.
 	resp, appErr = p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", ChannelId: "chan-plain", Command: "/fileblocker status"})
@@ -162,23 +180,90 @@ func TestExecuteCommand_StatusChannelRuleSource(t *testing.T) {
 	assert.Contains(t, resp.Text, "Channel exempt")
 }
 
-func TestExecuteCommand_TestNotesGlobalOnly(t *testing.T) {
-	// Spec §6: test only checks the global rules, never a channel rule.
-	// Both the reply and the help text say so.
-	p := adminPlugin(t)
+func TestExecuteCommand_TestChannelAndGlobal(t *testing.T) {
+	// Spec §6: test simulates the upload under both the invoking
+	// channel's rule and the global rules, with the reason when blocked.
+	admin := &model.User{Id: "admin1", Username: "admin", Locale: "en", Roles: "system_admin"}
+	api := &plugintest.API{}
+	api.On("GetUser", mock.Anything).Return(admin, nil)
+
+	p := &Plugin{}
+	p.API = api
+	p.setConfiguration(&Configuration{
+		EnableBlocker:     true,
+		FilterMode:        "blacklist",
+		BlockedExtensions: "exe, bat, sh",
+		ExemptChannelIDs:  "chan-exempt",
+		ChannelRules: `{
+			"chan-strict": {"mode": "whitelist", "extensions": ["pdf"]},
+			"chan-loose": {"mode": "whitelist", "extensions": ["pdf", "exe"]}
+		}`,
+	})
 	c := &plugin.Context{}
 
-	resp, appErr := p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", Command: "/fileblocker test document.pdf"})
+	// Channel blocks, global allows: notes.txt is not in the channel
+	// allowlist, but nothing in the global denylist matches it.
+	resp, appErr := p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", ChannelId: "chan-strict", Command: "/fileblocker test notes.txt"})
 	assert.Nil(t, appErr)
-	assert.Contains(t, resp.Text, "Test Result: Upload Allowed")
-	assert.Contains(t, resp.Text, "only the global rules")
+	assert.NotNil(t, resp)
+	assert.Contains(t, resp.Text, "This channel")
+	assert.Contains(t, resp.Text, "Upload Blocked")
+	assert.Contains(t, resp.Text, "The extension .txt is not in the allowlist.")
+	assert.Contains(t, resp.Text, "Global rules")
+	assert.Contains(t, resp.Text, "Upload Allowed")
 
-	resp, appErr = p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", Command: "/fileblocker test malware.bat"})
+	// Channel allows, global blocks: exe is in the channel allowlist
+	// but in the global denylist.
+	resp, appErr = p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", ChannelId: "chan-loose", Command: "/fileblocker test tool.exe"})
 	assert.Nil(t, appErr)
-	assert.Contains(t, resp.Text, "Test Result: Upload Blocked")
-	assert.Contains(t, resp.Text, "only the global rules")
+	assert.NotNil(t, resp)
+	assert.Contains(t, resp.Text, "This channel")
+	assert.Contains(t, resp.Text, "Upload Allowed")
+	assert.Contains(t, resp.Text, "Global rules")
+	assert.Contains(t, resp.Text, "Upload Blocked")
+	assert.Contains(t, resp.Text, "The extension .exe is in the denylist.")
 
+	// A channel without its own rule shows only the global result.
+	resp, appErr = p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", ChannelId: "chan-plain", Command: "/fileblocker test notes.txt"})
+	assert.Nil(t, appErr)
+	assert.NotNil(t, resp)
+	assert.Contains(t, resp.Text, "no own rule")
+	assert.Contains(t, resp.Text, "Global rules")
+	assert.Contains(t, resp.Text, "Upload Allowed")
+	assert.NotContains(t, resp.Text, "This channel (channel rule):", "no channel section is printed when the channel has no rule")
+
+	// An exempt channel reports the exemption, not the rule verdicts:
+	// tool.exe is in the global denylist, but the upload would be allowed
+	// here because the exemption skips every check.
+	resp, appErr = p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", ChannelId: "chan-exempt", Command: "/fileblocker test tool.exe"})
+	assert.Nil(t, appErr)
+	assert.NotNil(t, resp)
+	assert.Contains(t, resp.Text, "exempt")
+	assert.Contains(t, resp.Text, "would be allowed")
+	assert.NotContains(t, resp.Text, "Global rules")
+	assert.NotContains(t, resp.Text, "Upload Blocked")
+	assert.NotContains(t, resp.Text, "This channel (channel rule):")
+
+	// Same simulation in Traditional Chinese: both sections and the
+	// localized reason are shown.
+	zh := p.handleCommandTest("chan-strict", "notes.txt", "zh-TW")
+	assert.Contains(t, zh.Text, "目前頻道")
+	assert.Contains(t, zh.Text, "阻擋上傳")
+	assert.Contains(t, zh.Text, "副檔名 .txt 不在允許清單中")
+	assert.Contains(t, zh.Text, "全站規則")
+	assert.Contains(t, zh.Text, "允許上傳")
+
+	// Same exemption in Traditional Chinese: no rule sections, only the
+	// exemption line.
+	zhExempt := p.handleCommandTest("chan-exempt", "tool.exe", "zh-TW")
+	assert.Contains(t, zhExempt.Text, "豁免")
+	assert.Contains(t, zhExempt.Text, "可以上傳")
+	assert.NotContains(t, zhExempt.Text, "全站規則")
+	assert.NotContains(t, zhExempt.Text, "阻擋上傳")
+
+	// The help text describes the dual simulation.
 	resp, appErr = p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", Command: "/fileblocker help"})
 	assert.Nil(t, appErr)
-	assert.Contains(t, resp.Text, "only the global rules")
+	assert.Contains(t, resp.Text, "this channel's rule and the global rules")
+	assert.NotContains(t, resp.Text, "only the global rules")
 }
