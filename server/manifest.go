@@ -18,9 +18,9 @@ const manifestStr = `
   "description": "Block file uploads based on configurable extensions and smart format checks to protect against malware and ClickFix attacks.",
   "homepage_url": "https://github.com/petercpg/mattermost-file-blocker-ng",
   "support_url": "https://github.com/petercpg/mattermost-file-blocker-ng/issues",
-  "release_notes_url": "https://github.com/petercpg/mattermost-file-blocker-ng/releases/tag/v0.1.2",
+  "release_notes_url": "https://github.com/petercpg/mattermost-file-blocker-ng/releases/tag/v0.2.0-dev1",
   "icon_path": "assets/icon.svg",
-  "version": "0.1.2",
+  "version": "0.2.0-dev1",
   "min_server_version": "11.7.0",
   "server": {
     "executables": {
@@ -137,12 +137,32 @@ const manifestStr = `
         "secret": false
       },
       {
+        "key": "BlockEncryptedArchives",
+        "display_name": "Block Encrypted Archives:",
+        "type": "bool",
+        "help_text": "When enabled, archives that contain encrypted content are blocked: ZIP entries with the encryption flag set, RAR files with encrypted entries or encrypted headers, and 7z archives whose header uses AES encryption. Encrypted content cannot be inspected, so any single encrypted entry blocks the whole archive. The extension check runs first as usual. CAB files have no encryption mechanism and are not affected.",
+        "placeholder": "",
+        "default": false,
+        "hosting": "",
+        "secret": false
+      },
+      {
+        "key": "MaxZipEntries",
+        "display_name": "Maximum ZIP Entries:",
+        "type": "number",
+        "help_text": "Maximum number of entries a ZIP archive may declare, checked per archive (nested archives are checked per level). An archive over this limit is rejected before its entries are read. 0 means unlimited. Default 1000.",
+        "placeholder": "",
+        "default": 1000,
+        "hosting": "",
+        "secret": false
+      },
+      {
         "key": "BlockedExtensions",
         "display_name": "Blocked File Extensions (Blacklist Mode):",
         "type": "text",
         "help_text": "Comma-separated list of file extensions to block (case-insensitive, e.g. exe, bat, cmd, sh, ps1, dll, lnk). Double extensions (e.g. .pdf.exe) are automatically inspected.",
         "placeholder": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm",
-        "default": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm",
+        "default": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg",
         "hosting": "",
         "secret": false
       },

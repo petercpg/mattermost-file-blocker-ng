@@ -2,6 +2,7 @@ package filter
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -34,7 +35,16 @@ type CheckConfig struct {
 	AllowedExtensions    map[string]struct{}
 	EnableDeepInspection bool
 	InspectZipArchives   bool
-	Formats              FormatChecks
+	// BlockEncryptedArchives blocks archives that contain encrypted
+	// content (ZIP entries with the encryption flag, RAR files with
+	// encrypted entries or headers, 7z archives with AES encryption).
+	// It is independent: it needs no other check enabled.
+	BlockEncryptedArchives bool
+	Formats                FormatChecks
+	// MaxZipEntries caps the entries one archive may declare, checked per
+	// archive (nested archives are checked per level, not cumulatively).
+	// 0 means unlimited.
+	MaxZipEntries int
 }
 
 // CheckResult contains file validation outcome
@@ -57,6 +67,15 @@ type CheckResult struct {
 	// could not be read: the central directory disagrees with the actual
 	// content, so the archive cannot be verified.
 	ZipInconsistent bool
+	// ZipTooManyEntries is set when the archive declares more entries than
+	// the configured MaxZipEntries. EntryCount and MaxEntries carry the
+	// numbers for the message.
+	ZipTooManyEntries bool
+	ZipEntryCount     int
+	ZipMaxEntries     int
+	// EncryptedArchive is set when the archive was rejected because it
+	// contains encrypted content that cannot be inspected.
+	EncryptedArchive bool
 }
 
 // NormalizeExtension cleans and converts an extension to canonical form (lowercase, no leading dot).
@@ -134,28 +153,20 @@ var honestArchiveExtensions = map[string]struct{}{
 	"rar": {}, "7z": {}, "cab": {},
 }
 
-// ValidateFile performs end-to-end inspection of filename and file content.
-// content is the bytes available for deep inspection: up to 1 MiB of a regular
-// file, or the 512-byte header of an archive (archives are checked by the ZIP
-// inspector instead of raw-byte scanning). A whitelist hit passes only the
-// extension check: every other enabled check still runs.
-func ValidateFile(
-	filename string,
-	content []byte,
-	cfg CheckConfig,
-	zipContentInspector func(isBlocked func(string) bool) ZipInspectResult,
-) CheckResult {
+// CheckExtension runs only the filename-extension validation (step 1 of
+// ValidateFile) so the hook can reject a blocked name before reading any
+// bytes from the upload stream. It returns nil when the name passes.
+func CheckExtension(filename string, cfg CheckConfig) *CheckResult {
 	if !cfg.Enabled {
-		return CheckResult{Allowed: true}
+		return nil
 	}
 
 	exts := ExtractExtensions(filename)
 
-	// 1. Extension Checks
+	// Whitelist Mode: File MUST have an extension and that extension MUST be in AllowedExtensions
 	if cfg.Mode == ModeWhitelist {
-		// Whitelist Mode: File MUST have an extension and that extension MUST be in AllowedExtensions
 		if len(exts) == 0 {
-			return CheckResult{
+			return &CheckResult{
 				Allowed:   false,
 				ReasonKey: "reason.no_extension",
 				Reason:    "檔案無副檔名，白名單安全性政策拒絕上傳",
@@ -165,7 +176,7 @@ func ValidateFile(
 
 		primaryExt := exts[0]
 		if _, allowed := cfg.AllowedExtensions[primaryExt]; !allowed {
-			return CheckResult{
+			return &CheckResult{
 				Allowed:    false,
 				ReasonKey:  "reason.whitelist_extension",
 				ReasonArgs: map[string]string{"ext": primaryExt},
@@ -173,20 +184,46 @@ func ValidateFile(
 				Violation:  "." + primaryExt,
 			}
 		}
-	} else {
-		// Blacklist Mode: Block if any extension layer matches BlockedExtensions
-		for _, ext := range exts {
-			if _, blocked := cfg.BlockedExtensions[ext]; blocked {
-				return CheckResult{
-					Allowed:    false,
-					ReasonKey:  "reason.blacklist_extension",
-					ReasonArgs: map[string]string{"ext": ext},
-					Reason:     "副檔名 ." + ext + " 屬於安全性封鎖清單",
-					Violation:  "." + ext,
-				}
+		return nil
+	}
+
+	// Blacklist Mode: Block if any extension layer matches BlockedExtensions
+	for _, ext := range exts {
+		if _, blocked := cfg.BlockedExtensions[ext]; blocked {
+			return &CheckResult{
+				Allowed:    false,
+				ReasonKey:  "reason.blacklist_extension",
+				ReasonArgs: map[string]string{"ext": ext},
+				Reason:     "副檔名 ." + ext + " 屬於安全性封鎖清單",
+				Violation:  "." + ext,
 			}
 		}
 	}
+	return nil
+}
+
+// ValidateFile performs end-to-end inspection of filename and file content.
+// content is the bytes available for deep inspection: up to 1 MiB of a regular
+// file, or the 512-byte header of an archive (archives are checked by the
+// archive inspector instead of raw-byte scanning). A whitelist hit passes only the
+// extension check: every other enabled check still runs.
+func ValidateFile(
+	filename string,
+	content []byte,
+	cfg CheckConfig,
+	archiveInspector func(isBlocked func(string) bool) ZipInspectResult,
+) CheckResult {
+	if !cfg.Enabled {
+		return CheckResult{Allowed: true}
+	}
+
+	// 1. Extension Checks (shared with the hook's short-circuit: the same
+	// helper runs before any content is read).
+	if extResult := CheckExtension(filename, cfg); extResult != nil {
+		return *extResult
+	}
+
+	exts := ExtractExtensions(filename)
 
 	// 2. Deep Inspection (content sniffing, per format checkbox).
 	// Content sniffing is not gated on denylist membership: a disguised file
@@ -194,8 +231,8 @@ func ValidateFile(
 	// honestly-named file still follows the denylist: if the admin removed
 	// "exe" to allow sharing real .exe files, a real .exe is allowed, while
 	// a PE renamed to .pdf is blocked. The check is content vs. name.
-	// Archives are excluded here: raw ZIP bytes are not scanned, the ZIP
-	// inspector (step 3) checks the entries instead.
+	// Archives are excluded here: raw ZIP bytes are not scanned, the
+	// archive inspector (step 4) checks the entries instead.
 	if cfg.EnableDeepInspection && len(content) > 0 && !IsZipArchive(content) {
 		primaryExt := ""
 		if len(exts) > 0 {
@@ -278,8 +315,31 @@ func ValidateFile(
 		}
 	}
 
-	// 3. ZIP Archive Inspection
-	if cfg.InspectZipArchives && zipContentInspector != nil && (IsZipArchive(content) || strings.EqualFold(filepath.Ext(filename), ".zip")) {
+	// 3. Encrypted RAR detection (header walk over the bytes available).
+	// The toggle is independent: it needs no other check enabled, and
+	// no archive inspector (the walk reads the content bytes directly).
+	// A walk that runs out of bytes is inconclusive and does not block.
+	if cfg.BlockEncryptedArchives {
+		if encrypted, conclusive := SniffEncryptedRAR(content); encrypted && conclusive {
+			return CheckResult{
+				Allowed:          false,
+				ReasonKey:        "reason.encrypted_archive",
+				Reason:           "這個壓縮檔含有加密內容，無法檢查，已被阻擋。",
+				Violation:        "encrypted_archive",
+				EncryptedArchive: true,
+			}
+		}
+	}
+
+	// 4. Archive inspection: ZIP entry inspection, or encrypted-archive
+	// detection for ZIP and 7z. The hook builds the inspector for the
+	// archive it found: ZIP content inspection for a ZIP, 7z header
+	// inspection for a 7z. With ZIP inspection off but the encrypted
+	// toggle on, the ZIP inspector runs in encrypted-only mode
+	// (central-directory flags, nothing else).
+	isZip := IsZipArchive(content) || strings.EqualFold(filepath.Ext(filename), ".zip")
+	is7z := !isZip && (Is7zArchive(content) || strings.EqualFold(filepath.Ext(filename), ".7z"))
+	if (cfg.InspectZipArchives || cfg.BlockEncryptedArchives) && archiveInspector != nil && (isZip || is7z) {
 		// The inspector takes a mode-aware predicate: in blacklist mode an
 		// entry is disallowed when its extension is in the denylist; in
 		// whitelist mode it is disallowed when its extension is NOT in the
@@ -293,7 +353,7 @@ func ValidateFile(
 			_, blocked := cfg.BlockedExtensions[ext]
 			return blocked
 		}
-		zipResult := zipContentInspector(isBlocked)
+		zipResult := archiveInspector(isBlocked)
 		if zipResult.Bomb {
 			return CheckResult{
 				Allowed:      false,
@@ -303,6 +363,18 @@ func ValidateFile(
 				ZipBomb:      true,
 				ZipBombTotal: zipResult.TotalUncompressed,
 				ZipBombRatio: zipResult.Ratio,
+			}
+		}
+		if zipResult.TooManyEntries {
+			return CheckResult{
+				Allowed:           false,
+				ReasonKey:         "reason.zip_too_many_entries",
+				ReasonArgs:        map[string]string{"count": strconv.Itoa(zipResult.EntryCount), "max": strconv.Itoa(zipResult.MaxEntries)},
+				Reason:            "ZIP 壓縮檔內檔案數量過多，無法完整驗證，基於安全考量拒絕上傳。",
+				Violation:         "too_many_entries",
+				ZipTooManyEntries: true,
+				ZipEntryCount:     zipResult.EntryCount,
+				ZipMaxEntries:     zipResult.MaxEntries,
 			}
 		}
 		if zipResult.BudgetExhausted {
@@ -321,6 +393,15 @@ func ValidateFile(
 				Reason:          "ZIP 壓縮檔的目錄與實際內容不符，無法驗證內容，基於安全考量拒絕上傳。",
 				Violation:       zipResult.ViolatingFile,
 				ZipInconsistent: true,
+			}
+		}
+		if zipResult.Encrypted {
+			return CheckResult{
+				Allowed:          false,
+				ReasonKey:        "reason.encrypted_archive",
+				Reason:           "這個壓縮檔含有加密內容，無法檢查，已被阻擋。",
+				Violation:        "encrypted_archive",
+				EncryptedArchive: true,
 			}
 		}
 		if zipResult.Blocked {

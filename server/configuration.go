@@ -10,20 +10,22 @@ import (
 
 // Configuration represents the settings configurable via the System Console.
 type Configuration struct {
-	EnableBlocker        bool   `json:"EnableBlocker"`
-	FilterMode           string `json:"FilterMode"`
-	EnableDeepInspection bool   `json:"EnableDeepInspection"`
-	BlockExecutables     bool   `json:"BlockExecutables"`
-	BlockScripts         bool   `json:"BlockScripts"`
-	BlockOfficeMacros    bool   `json:"BlockOfficeMacros"`
-	BlockHTML            bool   `json:"BlockHTML"`
-	BlockArchives        bool   `json:"BlockArchives"`
-	InspectZipArchives   bool   `json:"InspectZipArchives"`
-	BlockedExtensions    string `json:"BlockedExtensions"`
-	AllowedExtensions    string `json:"AllowedExtensions"`
-	AllowSystemAdmins    bool   `json:"AllowSystemAdmins"`
-	ExemptChannelIDs     string `json:"ExemptChannelIDs"`
-	CustomRejectMessage  string `json:"CustomRejectMessage"`
+	EnableBlocker          bool   `json:"EnableBlocker"`
+	FilterMode             string `json:"FilterMode"`
+	EnableDeepInspection   bool   `json:"EnableDeepInspection"`
+	BlockExecutables       bool   `json:"BlockExecutables"`
+	BlockScripts           bool   `json:"BlockScripts"`
+	BlockOfficeMacros      bool   `json:"BlockOfficeMacros"`
+	BlockHTML              bool   `json:"BlockHTML"`
+	BlockArchives          bool   `json:"BlockArchives"`
+	InspectZipArchives     bool   `json:"InspectZipArchives"`
+	BlockEncryptedArchives bool   `json:"BlockEncryptedArchives"`
+	MaxZipEntries          int    `json:"MaxZipEntries"`
+	BlockedExtensions      string `json:"BlockedExtensions"`
+	AllowedExtensions      string `json:"AllowedExtensions"`
+	AllowSystemAdmins      bool   `json:"AllowSystemAdmins"`
+	ExemptChannelIDs       string `json:"ExemptChannelIDs"`
+	CustomRejectMessage    string `json:"CustomRejectMessage"`
 }
 
 // Clone creates a shallow copy of the configuration.
@@ -39,19 +41,21 @@ func (p *Plugin) getConfiguration() *Configuration {
 
 	if p.configuration == nil {
 		return &Configuration{
-			EnableBlocker:        true,
-			FilterMode:           "blacklist",
-			EnableDeepInspection: false,
-			BlockExecutables:     true,
-			BlockScripts:         true,
-			BlockOfficeMacros:    true,
-			BlockHTML:            true,
-			BlockArchives:        true,
-			InspectZipArchives:   true,
-			BlockedExtensions:    "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm",
-			AllowedExtensions:    "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
-			AllowSystemAdmins:    true,
-			CustomRejectMessage:  "",
+			EnableBlocker:          true,
+			FilterMode:             "blacklist",
+			EnableDeepInspection:   false,
+			BlockExecutables:       true,
+			BlockScripts:           true,
+			BlockOfficeMacros:      true,
+			BlockHTML:              true,
+			BlockArchives:          true,
+			InspectZipArchives:     true,
+			BlockEncryptedArchives: false,
+			MaxZipEntries:          1000,
+			BlockedExtensions:      "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg",
+			AllowedExtensions:      "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
+			AllowSystemAdmins:      true,
+			CustomRejectMessage:    "",
 		}
 	}
 
@@ -89,12 +93,14 @@ func (p *Plugin) BuildCheckConfig() filter.CheckConfig {
 	}
 
 	return filter.CheckConfig{
-		Enabled:              config.EnableBlocker,
-		Mode:                 mode,
-		BlockedExtensions:    parseSet(config.BlockedExtensions),
-		AllowedExtensions:    parseSet(config.AllowedExtensions),
-		EnableDeepInspection: config.EnableDeepInspection,
-		InspectZipArchives:   config.InspectZipArchives,
+		Enabled:                config.EnableBlocker,
+		Mode:                   mode,
+		BlockedExtensions:      parseSet(config.BlockedExtensions),
+		AllowedExtensions:      parseSet(config.AllowedExtensions),
+		EnableDeepInspection:   config.EnableDeepInspection,
+		InspectZipArchives:     config.InspectZipArchives,
+		BlockEncryptedArchives: config.BlockEncryptedArchives,
+		MaxZipEntries:          config.MaxZipEntries,
 		Formats: filter.FormatChecks{
 			Executable:  config.BlockExecutables,
 			Script:      config.BlockScripts,

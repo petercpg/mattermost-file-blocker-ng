@@ -4,8 +4,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"math/rand"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/mattermost/mattermost-file-blocker-ng/server/filter"
@@ -55,6 +58,54 @@ func buildStoredZip(t *testing.T, name string, content []byte) []byte {
 	return buf.Bytes()
 }
 
+// buildTest7z builds a minimal synthetic 7z: the 32-byte signature header
+// plus a small header at offset 0. When encrypted is true the header
+// carries an AES coder record (04 06 F1 07 01).
+func buildTest7z(t *testing.T, encrypted bool) []byte {
+	t.Helper()
+	var header []byte
+	if encrypted {
+		// kHeader, kMainStreamsInfo, kUnpackInfo, kFolder, one folder,
+		// then the AES coder record: ID size 04 + ID 06 F1 07 01.
+		header = []byte{0x01, 0x04, 0x07, 0x0B, 0x01, 0x04, 0x06, 0xF1, 0x07, 0x01, 0x00}
+	} else {
+		header = []byte{0x01, 0x00}
+	}
+	sig := make([]byte, 32)
+	copy(sig, []byte{0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C})
+	binary.LittleEndian.PutUint64(sig[12:20], 0) // NextHeaderOffset
+	binary.LittleEndian.PutUint64(sig[20:28], uint64(len(header)))
+	return append(sig, header...)
+}
+
+// testRAR4 returns a minimal synthetic RAR 4 archive: signature, main
+// header, one small stored file ("a.txt", "hi"), end block. When
+// encrypted is true the file header carries LHD_PASSWORD (0x0004).
+// The layout is the RAR 4 block layout: 7-byte block header, ADD_SIZE
+// (PACK_SIZE) at offset 7 when flag 0x8000 is set, then the body.
+func testRAR4(encrypted bool) []byte {
+	flags := []byte{0x00, 0x80} // file header flags LE: 0x8000 (ADD_SIZE)
+	if encrypted {
+		flags = []byte{0x04, 0x80} // 0x8004: ADD_SIZE + LHD_PASSWORD
+	}
+	return []byte{
+		0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00, // signature
+		// Main header: CRC 0000, type 73, flags 0000, HEAD_SIZE 13, RESERVED 6 bytes.
+		0x00, 0x00, 0x73, 0x00, 0x00, 0x0D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		// File header: CRC 0000, type 74, flags, HEAD_SIZE 37 (32+5),
+		// PACK_SIZE 2, UNP_SIZE 2, HOST_OS 02, FILE_CRC 0, FTIME 0,
+		// UNP_VER 29, METHOD 30, NAME_SIZE 5, ATTR 0, name "a.txt".
+		0x00, 0x00, 0x74, flags[0], flags[1], 0x25, 0x00,
+		0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1D, 0x30,
+		0x05, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x61, 0x2E, 0x74, 0x78, 0x74, // "a.txt"
+		0x68, 0x69, // data "hi"
+		// End block: CRC 0000, type 7B, flags 0000, HEAD_SIZE 7.
+		0x00, 0x00, 0x7B, 0x00, 0x00, 0x07, 0x00,
+	}
+}
+
 // patchZipCentralDirSize rewrites the declared uncompressed size of every
 // entry in a ZIP's central directory. See filter's patchCentralDirSize.
 func patchZipCentralDirSize(t *testing.T, zipBytes []byte, size uint32) []byte {
@@ -93,6 +144,18 @@ func pluginWithConfig(t *testing.T, api *plugintest.API, cfg *Configuration, max
 	return p
 }
 
+// pluginWithoutServerConfig is pluginWithConfig without the GetConfig
+// expectation: the short-circuit path never asks the server for its
+// config, so a test that expects the call would fail spuriously.
+func pluginWithoutServerConfig(t *testing.T, api *plugintest.API, cfg *Configuration) *Plugin {
+	t.Helper()
+	api.On("GetUser", mock.Anything).Return(nonAdminUser(), nil)
+	p := &Plugin{}
+	p.API = api
+	p.setConfiguration(cfg)
+	return p
+}
+
 func fullCheckConfig() *Configuration {
 	return &Configuration{
 		EnableBlocker:        true,
@@ -106,6 +169,7 @@ func fullCheckConfig() *Configuration {
 		BlockHTML:            true,
 		BlockArchives:        true,
 		InspectZipArchives:   true,
+		MaxZipEntries:        1000,
 		AllowSystemAdmins:    false,
 	}
 }
@@ -121,42 +185,72 @@ func (t *trackingReader) Read(p []byte) (int, error) {
 	return t.r.Read(p)
 }
 
+// readZipSource reads all bytes from an inspectionContent's zipReader for
+// assertions, and runs its cleanup (removing a spooled temp file).
+func readZipSource(t *testing.T, ic inspectionContent) []byte {
+	t.Helper()
+	if ic.zipReader == nil {
+		return nil
+	}
+	if ic.cleanup != nil {
+		defer ic.cleanup()
+	}
+	data, err := io.ReadAll(io.NewSectionReader(ic.zipReader, 0, ic.zipSize))
+	require.NoError(t, err)
+	return data
+}
+
+// read7zSource is readZipSource for the sevenZReader.
+func read7zSource(t *testing.T, ic inspectionContent) []byte {
+	t.Helper()
+	if ic.sevenZReader == nil {
+		return nil
+	}
+	if ic.cleanup != nil {
+		defer ic.cleanup()
+	}
+	data, err := io.ReadAll(io.NewSectionReader(ic.sevenZReader, 0, ic.sevenZSize))
+	require.NoError(t, err)
+	return data
+}
+
 func TestReadInspectionContent(t *testing.T) {
 	cfg := filter.CheckConfig{EnableDeepInspection: true, InspectZipArchives: true}
 	const capSize = 50 << 20
 
 	// Regular file: full content is kept for deep inspection.
 	pe := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
-	content, zipBuffer, tooLarge, readBytes := readInspectionContent(bytes.NewReader(pe), &model.FileInfo{Name: "report.pdf", Size: int64(len(pe))}, cfg, capSize)
-	assert.False(t, tooLarge)
-	assert.Nil(t, zipBuffer)
-	assert.Equal(t, pe, content)
-	assert.Equal(t, int64(len(pe)), readBytes)
+	ic := readInspectionContent(bytes.NewReader(pe), &model.FileInfo{Name: "report.pdf", Size: int64(len(pe))}, cfg, capSize)
+	assert.False(t, ic.tooLargeArchive)
+	assert.Nil(t, ic.zipReader)
+	assert.Equal(t, pe, ic.content)
+	assert.Equal(t, int64(len(pe)), ic.readBytes)
 
 	// Closed reader (upload-session path): empty stream, non-empty size.
-	content, zipBuffer, tooLarge, readBytes = readInspectionContent(bytes.NewReader(nil), &model.FileInfo{Name: "report.pdf", Size: 8}, cfg, capSize)
-	assert.False(t, tooLarge)
-	assert.Empty(t, content)
-	assert.Empty(t, zipBuffer)
-	assert.Zero(t, readBytes)
+	ic = readInspectionContent(bytes.NewReader(nil), &model.FileInfo{Name: "report.pdf", Size: 8}, cfg, capSize)
+	assert.False(t, ic.tooLargeArchive)
+	assert.Empty(t, ic.content)
+	assert.Nil(t, ic.zipReader)
+	assert.Zero(t, ic.readBytes)
 
 	// ZIP detected by PK magic even with a .txt name; content is the first
-	// 512 bytes (the whole archive here, it is smaller than 512).
+	// 512 bytes (the whole archive here, it is smaller than 512). The
+	// archive itself is spooled to a temp file, not kept in memory.
 	zipBytes := buildTestZip(t, map[string][]byte{"report.pdf": []byte("fake pdf")})
-	content, zipBuffer, tooLarge, readBytes = readInspectionContent(bytes.NewReader(zipBytes), &model.FileInfo{Name: "data.txt", Size: int64(len(zipBytes))}, cfg, capSize)
-	assert.False(t, tooLarge)
-	require.NotEmpty(t, zipBuffer)
-	assert.Equal(t, zipBytes, zipBuffer)
-	assert.Equal(t, zipBytes, content)
-	assert.Equal(t, int64(len(zipBytes)), readBytes)
+	ic = readInspectionContent(bytes.NewReader(zipBytes), &model.FileInfo{Name: "data.txt", Size: int64(len(zipBytes))}, cfg, capSize)
+	assert.False(t, ic.tooLargeArchive)
+	require.NotNil(t, ic.zipReader)
+	assert.Equal(t, zipBytes, readZipSource(t, ic))
+	assert.Equal(t, zipBytes, ic.content)
+	assert.Equal(t, int64(len(zipBytes)), ic.readBytes)
 
 	// ZIP detected by case-insensitive extension.
-	_, zipBuffer, tooLarge, _ = readInspectionContent(bytes.NewReader(zipBytes), &model.FileInfo{Name: "ARCHIVE.ZIP", Size: int64(len(zipBytes))}, cfg, capSize)
-	assert.False(t, tooLarge)
-	assert.Equal(t, zipBytes, zipBuffer)
+	ic = readInspectionContent(bytes.NewReader(zipBytes), &model.FileInfo{Name: "ARCHIVE.ZIP", Size: int64(len(zipBytes))}, cfg, capSize)
+	assert.False(t, ic.tooLargeArchive)
+	assert.Equal(t, zipBytes, readZipSource(t, ic))
 
 	// A larger archive: deep-inspection content is capped at 512 bytes,
-	// the ZIP buffer keeps the whole archive. The entry is stored
+	// the ZIP source keeps the whole archive. The entry is stored
 	// uncompressed so the archive is really larger than 512 bytes.
 	bigZipBuf := new(bytes.Buffer)
 	bigZw := zip.NewWriter(bigZipBuf)
@@ -167,38 +261,38 @@ func TestReadInspectionContent(t *testing.T) {
 	require.NoError(t, bigZw.Close())
 	bigZip := bigZipBuf.Bytes()
 	require.Greater(t, len(bigZip), 512)
-	content, zipBuffer, tooLarge, _ = readInspectionContent(bytes.NewReader(bigZip), &model.FileInfo{Name: "archive.zip", Size: int64(len(bigZip))}, cfg, capSize)
-	assert.False(t, tooLarge)
-	assert.Equal(t, bigZip, zipBuffer)
-	assert.Len(t, content, 512)
+	ic = readInspectionContent(bytes.NewReader(bigZip), &model.FileInfo{Name: "archive.zip", Size: int64(len(bigZip))}, cfg, capSize)
+	assert.False(t, ic.tooLargeArchive)
+	assert.Equal(t, bigZip, readZipSource(t, ic))
+	assert.Len(t, ic.content, 512)
 
 	// info.Size is ignored: a small archive whose FileInfo claims 11 MB is
 	// NOT too large. Only actually-read bytes count (GCS reports -1).
-	_, zipBuffer, tooLarge, readBytes = readInspectionContent(bytes.NewReader(zipBytes), &model.FileInfo{Name: "archive.zip", Size: 11 << 20}, cfg, capSize)
-	assert.False(t, tooLarge)
-	assert.Equal(t, zipBytes, zipBuffer)
-	assert.Equal(t, int64(len(zipBytes)), readBytes)
+	ic = readInspectionContent(bytes.NewReader(zipBytes), &model.FileInfo{Name: "archive.zip", Size: 11 << 20}, cfg, capSize)
+	assert.False(t, ic.tooLargeArchive)
+	assert.Equal(t, zipBytes, readZipSource(t, ic))
+	assert.Equal(t, int64(len(zipBytes)), ic.readBytes)
 
 	// An archive whose stream really delivers more than the cap is flagged.
 	big := buildStoredZip(t, "data.bin", bytes.Repeat([]byte("A"), 2048))
-	content, zipBuffer, tooLarge, readBytes = readInspectionContent(bytes.NewReader(big), &model.FileInfo{Name: "archive.zip", Size: int64(len(big))}, cfg, 1024)
-	assert.True(t, tooLarge)
-	assert.Empty(t, zipBuffer)
-	assert.NotEmpty(t, content)
-	assert.Greater(t, readBytes, int64(1024))
+	ic = readInspectionContent(bytes.NewReader(big), &model.FileInfo{Name: "archive.zip", Size: int64(len(big))}, cfg, 1024)
+	assert.True(t, ic.tooLargeArchive)
+	assert.Nil(t, ic.zipReader)
+	assert.NotEmpty(t, ic.content)
+	assert.Greater(t, ic.readBytes, int64(1024))
 
 	// Regular content is capped at 1 MiB.
 	huge := bytes.Repeat([]byte("A"), 2<<20)
-	content, _, _, _ = readInspectionContent(bytes.NewReader(huge), &model.FileInfo{Name: "notes.txt", Size: int64(len(huge))}, cfg, capSize)
-	assert.Len(t, content, 1<<20)
+	ic = readInspectionContent(bytes.NewReader(huge), &model.FileInfo{Name: "notes.txt", Size: int64(len(huge))}, cfg, capSize)
+	assert.Len(t, ic.content, 1<<20)
 
 	// Extension-only mode: the stream is not read at all.
 	extOnly := filter.CheckConfig{}
-	content, zipBuffer, tooLarge, readBytes = readInspectionContent(bytes.NewReader(pe), &model.FileInfo{Name: "report.pdf", Size: int64(len(pe))}, extOnly, capSize)
-	assert.False(t, tooLarge)
-	assert.Empty(t, content)
-	assert.Empty(t, zipBuffer)
-	assert.Zero(t, readBytes)
+	ic = readInspectionContent(bytes.NewReader(pe), &model.FileInfo{Name: "report.pdf", Size: int64(len(pe))}, extOnly, capSize)
+	assert.False(t, ic.tooLargeArchive)
+	assert.Empty(t, ic.content)
+	assert.Nil(t, ic.zipReader)
+	assert.Zero(t, ic.readBytes)
 }
 
 func TestSplitInspectionContent(t *testing.T) {
@@ -206,23 +300,23 @@ func TestSplitInspectionContent(t *testing.T) {
 	const capSize = 50 << 20
 
 	pe := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
-	content, zipBuffer, tooLarge, readBytes := splitInspectionContent(pe, &model.FileInfo{Name: "report.pdf", Size: int64(len(pe))}, cfg, capSize)
-	assert.False(t, tooLarge)
-	assert.Nil(t, zipBuffer)
-	assert.Equal(t, pe, content)
-	assert.Equal(t, int64(len(pe)), readBytes)
+	ic := splitInspectionContent(pe, &model.FileInfo{Name: "report.pdf", Size: int64(len(pe))}, cfg, capSize)
+	assert.False(t, ic.tooLargeArchive)
+	assert.Nil(t, ic.zipReader)
+	assert.Equal(t, pe, ic.content)
+	assert.Equal(t, int64(len(pe)), ic.readBytes)
 
 	zipBytes := buildTestZip(t, map[string][]byte{"report.pdf": []byte("fake pdf")})
-	content, zipBuffer, tooLarge, _ = splitInspectionContent(zipBytes, &model.FileInfo{Name: "archive.zip", Size: int64(len(zipBytes))}, cfg, capSize)
-	assert.False(t, tooLarge)
-	assert.Equal(t, zipBytes, zipBuffer)
-	assert.Equal(t, zipBytes, content)
+	ic = splitInspectionContent(zipBytes, &model.FileInfo{Name: "archive.zip", Size: int64(len(zipBytes))}, cfg, capSize)
+	assert.False(t, ic.tooLargeArchive)
+	assert.Equal(t, zipBytes, readZipSource(t, ic))
+	assert.Equal(t, zipBytes, ic.content)
 
 	// Over-cap archive via the fallback path is flagged too: the bytes
 	// actually fetched exceed the cap.
 	big := buildStoredZip(t, "data.bin", bytes.Repeat([]byte("A"), 2048))
-	_, _, tooLarge, _ = splitInspectionContent(big, &model.FileInfo{Name: "archive.zip", Size: int64(len(big))}, cfg, 1024)
-	assert.True(t, tooLarge)
+	ic = splitInspectionContent(big, &model.FileInfo{Name: "archive.zip", Size: int64(len(big))}, cfg, 1024)
+	assert.True(t, ic.tooLargeArchive)
 }
 
 func TestFileWillBeUploaded_LiveStreamBlocksDisguisedPE(t *testing.T) {
@@ -468,5 +562,286 @@ func TestFileWillBeUploaded_LargeZipWithinMaxFileSizeAllowed(t *testing.T) {
 	}
 	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(zipBytes), nil)
 	assert.Empty(t, rejectMsg, "an archive within MaxFileSize must be inspected, not rejected for size")
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_ShortCircuitBlockedExtensionReadsNothing(t *testing.T) {
+	// Gap 1: a blacklisted extension is rejected before any byte is read,
+	// even with deep inspection and ZIP inspection enabled. The mock has
+	// no ReadFile expectation: any call panics.
+	api := &plugintest.API{}
+	p := pluginWithoutServerConfig(t, api, fullCheckConfig())
+	api.On("LogWarn", anyArgs(13)...).Return()
+
+	pe := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
+	stream := &trackingReader{r: bytes.NewReader(pe)}
+	out := &bytes.Buffer{}
+	info := &model.FileInfo{
+		Id: "file1", Name: "evil.exe", Path: "20261129/evil.exe",
+		MimeType: "application/octet-stream", Size: int64(len(pe)), CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, stream, out)
+	assert.NotEmpty(t, rejectMsg, "blacklisted extension must be rejected")
+	assert.Zero(t, stream.reads, "short-circuit must not read the stream")
+	assert.Zero(t, out.Len(), "output must stay untouched")
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_ShortCircuitWhitelistReadsNothing(t *testing.T) {
+	// Gap 1, whitelist mode: a name whose extension is not allowed is
+	// rejected before any byte is read.
+	api := &plugintest.API{}
+	cfg := fullCheckConfig()
+	cfg.FilterMode = "whitelist"
+	p := pluginWithoutServerConfig(t, api, cfg)
+	api.On("LogWarn", anyArgs(13)...).Return()
+
+	pe := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
+	stream := &trackingReader{r: bytes.NewReader(pe)}
+	out := &bytes.Buffer{}
+	info := &model.FileInfo{
+		Id: "file1", Name: "evil.exe", Path: "20261129/evil.exe",
+		MimeType: "application/octet-stream", Size: int64(len(pe)), CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, stream, out)
+	assert.NotEmpty(t, rejectMsg, "extension outside the allowlist must be rejected")
+	assert.Zero(t, stream.reads, "short-circuit must not read the stream")
+	assert.Zero(t, out.Len(), "output must stay untouched")
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_AcceptLeavesOutputUntouched(t *testing.T) {
+	// A clean upload is allowed and the output writer stays empty, so the
+	// server never rewrites the stored file (see upstream #37323).
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 50<<20)
+
+	out := &bytes.Buffer{}
+	info := &model.FileInfo{
+		Id: "file1", Name: "notes.txt", Path: "20261129/notes.txt",
+		MimeType: "text/plain", Size: 12, CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader([]byte("hello, world")), out)
+	assert.Empty(t, rejectMsg, "a clean file must be allowed")
+	assert.Zero(t, out.Len(), "output must stay untouched on the accept path")
+	api.AssertExpectations(t)
+}
+
+func countTempFiles(t *testing.T, prefix string) int {
+	t.Helper()
+	entries, err := os.ReadDir(os.TempDir())
+	require.NoError(t, err)
+	n := 0
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func countTempZips(t *testing.T) int {
+	return countTempFiles(t, "mm-zip-")
+}
+
+func countTemp7z(t *testing.T) int {
+	return countTempFiles(t, "mm-7z-")
+}
+
+func TestFileWillBeUploaded_LiveZipTempFileCleanedUp(t *testing.T) {
+	// Gap 2A: a live ZIP is spooled to a temp file for inspection, and
+	// the temp file is removed on both the accept and the reject path.
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 50<<20)
+	api.On("LogWarn", anyArgs(13)...).Return()
+
+	before := countTempZips(t)
+
+	clean := buildTestZip(t, map[string][]byte{"notes.txt": []byte("hello")})
+	out := &bytes.Buffer{}
+	info := &model.FileInfo{
+		Id: "file1", Name: "archive.zip", Path: "20261129/archive.zip",
+		MimeType: "application/zip", Size: int64(len(clean)), CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(clean), out)
+	assert.Empty(t, rejectMsg, "a clean ZIP must be allowed")
+	assert.Zero(t, out.Len(), "output must stay untouched")
+	assert.Equal(t, before, countTempZips(t), "accepted ZIP must not leave a temp file")
+
+	evil := buildTestZip(t, map[string][]byte{"evil.exe": []byte{0x4D, 0x5A, 0x90, 0x00}})
+	info.Size = int64(len(evil))
+	out.Reset()
+	_, rejectMsg = p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(evil), out)
+	assert.NotEmpty(t, rejectMsg, "a ZIP with a blocked inner file must be rejected")
+	assert.Zero(t, out.Len(), "output must stay untouched")
+	assert.Equal(t, before, countTempZips(t), "rejected ZIP must not leave a temp file")
+	api.AssertExpectations(t)
+}
+
+// buildManyEntryZip builds a ZIP with n empty entries named file0000.txt...
+func buildManyEntryZip(t *testing.T, n int) []byte {
+	t.Helper()
+	buf := new(bytes.Buffer)
+	zw := zip.NewWriter(buf)
+	for i := 0; i < n; i++ {
+		w, err := zw.Create(fmt.Sprintf("file%04d.txt", i))
+		require.NoError(t, err)
+		_, err = w.Write(nil)
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+func TestFileWillBeUploaded_MaxZipEntriesRejected(t *testing.T) {
+	// Gap 3: a ZIP with 1001 entries is rejected at the 1000 limit.
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 50<<20)
+	api.On("LogWarn", anyArgs(13)...).Return()
+
+	zipBytes := buildManyEntryZip(t, 1001)
+	info := &model.FileInfo{
+		Id: "file1", Name: "archive.zip", Path: "20261129/archive.zip",
+		MimeType: "application/zip", Size: int64(len(zipBytes)), CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(zipBytes), &bytes.Buffer{})
+	assert.NotEmpty(t, rejectMsg, "a ZIP with 1001 entries must be rejected at the 1000 limit")
+	api.AssertExpectations(t)
+}
+
+func TestSpoolArchiveToTempFallback(t *testing.T) {
+	// When no temp file can be created (TMPDIR unusable), the ZIP is
+	// buffered in memory instead, still bounded by the cap.
+	t.Setenv("TMPDIR", "/nonexistent-tmpdir-for-test")
+
+	cfg := filter.CheckConfig{EnableDeepInspection: true, InspectZipArchives: true}
+	zipBytes := buildTestZip(t, map[string][]byte{"notes.txt": []byte("hello")})
+	ic := readInspectionContent(bytes.NewReader(zipBytes), &model.FileInfo{Name: "archive.zip", Size: int64(len(zipBytes))}, cfg, 50<<20)
+	assert.False(t, ic.tooLargeArchive)
+	require.NotNil(t, ic.zipReader)
+	_, isFile := ic.zipReader.(*os.File)
+	assert.False(t, isFile, "without a temp dir the archive must fall back to memory")
+	assert.Equal(t, zipBytes, readZipSource(t, ic))
+}
+
+// buildEncryptedTestZip builds a ZIP with one entry whose flag bit 0 is set.
+func buildEncryptedTestZip(t *testing.T, name string, data []byte) []byte {
+	t.Helper()
+	buf := new(bytes.Buffer)
+	zw := zip.NewWriter(buf)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, Flags: 1})
+	require.NoError(t, err)
+	_, err = w.Write(data)
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+func TestReadInspectionContent_EncryptedArchives(t *testing.T) {
+	const capSize = 50 << 20
+
+	// The RAR fixture is a real archive for the detector: cross-check it
+	// before using it to pin the read paths.
+	enc, conclusive := filter.SniffEncryptedRAR(testRAR4(true))
+	assert.True(t, enc)
+	assert.True(t, conclusive)
+	enc, conclusive = filter.SniffEncryptedRAR(testRAR4(false))
+	assert.False(t, enc)
+	assert.True(t, conclusive)
+
+	// A 7z is spooled to a temp file for the tail-header check.
+	cfg := filter.CheckConfig{EnableDeepInspection: true, InspectZipArchives: true, BlockEncryptedArchives: true}
+	z7 := buildTest7z(t, true)
+	ic := readInspectionContent(bytes.NewReader(z7), &model.FileInfo{Name: "archive.7z", Size: int64(len(z7))}, cfg, capSize)
+	assert.False(t, ic.tooLargeArchive)
+	require.NotNil(t, ic.sevenZReader)
+	assert.Equal(t, z7, read7zSource(t, ic))
+	assert.Equal(t, z7, ic.content)
+	assert.Equal(t, int64(len(z7)), ic.readBytes)
+
+	// A 7z over the cap fails closed with the archive message, not the
+	// ZIP one. The spool does not parse, so padding is enough.
+	big7z := append(bytes.Clone(z7), bytes.Repeat([]byte("A"), 2048)...)
+	ic = readInspectionContent(bytes.NewReader(big7z), &model.FileInfo{Name: "archive.7z", Size: int64(len(big7z))}, cfg, 1024)
+	assert.True(t, ic.tooLargeArchive)
+	assert.Equal(t, "reason.archive_too_large", ic.tooLargeReasonKey)
+	assert.Nil(t, ic.sevenZReader)
+
+	// Without the toggle, a 7z is not spooled: it falls through to the
+	// regular path (deep inspection keeps the bytes).
+	noToggle := filter.CheckConfig{EnableDeepInspection: true, InspectZipArchives: true}
+	ic = readInspectionContent(bytes.NewReader(z7), &model.FileInfo{Name: "archive.7z", Size: int64(len(z7))}, noToggle, capSize)
+	assert.Nil(t, ic.sevenZReader)
+	assert.Equal(t, z7, ic.content)
+
+	// A RAR is read up to the 1 MiB window for the header walk even
+	// with deep inspection off.
+	rarOnly := filter.CheckConfig{BlockEncryptedArchives: true}
+	rar := testRAR4(true)
+	ic = readInspectionContent(bytes.NewReader(rar), &model.FileInfo{Name: "secret.rar", Size: int64(len(rar))}, rarOnly, capSize)
+	assert.Equal(t, rar, ic.content)
+	assert.Equal(t, int64(len(rar)), ic.readBytes)
+
+	// Without the toggle (and without deep inspection), a RAR's bytes
+	// are not read at all.
+	ic = readInspectionContent(bytes.NewReader(rar), &model.FileInfo{Name: "secret.rar", Size: int64(len(rar))}, filter.CheckConfig{}, capSize)
+	assert.Empty(t, ic.content)
+	assert.Zero(t, ic.readBytes)
+}
+
+func TestFileWillBeUploaded_Live7zTempFileCleanedUp(t *testing.T) {
+	// A live 7z is spooled to a temp file for the tail-header check, and
+	// the temp file is removed on both the accept and the reject path.
+	api := &plugintest.API{}
+	cfg := fullCheckConfig()
+	cfg.BlockEncryptedArchives = true
+	p := pluginWithConfig(t, api, cfg, 50<<20)
+	api.On("LogWarn", anyArgs(13)...).Return()
+
+	before := countTemp7z(t)
+
+	clean := buildTest7z(t, false)
+	out := &bytes.Buffer{}
+	info := &model.FileInfo{
+		Id: "file1", Name: "archive.7z", Path: "20261129/archive.7z",
+		MimeType: "application/x-7z-compressed", Size: int64(len(clean)), CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(clean), out)
+	assert.Empty(t, rejectMsg, "a plain 7z must be allowed")
+	assert.Zero(t, out.Len(), "output must stay untouched")
+	assert.Equal(t, before, countTemp7z(t), "accepted 7z must not leave a temp file")
+
+	enc := buildTest7z(t, true)
+	info.Size = int64(len(enc))
+	out.Reset()
+	_, rejectMsg = p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(enc), out)
+	assert.NotEmpty(t, rejectMsg, "a 7z with an encrypted header must be rejected")
+	assert.Contains(t, rejectMsg, "encrypted content")
+	assert.Zero(t, out.Len(), "output must stay untouched")
+	assert.Equal(t, before, countTemp7z(t), "rejected 7z must not leave a temp file")
+	api.AssertExpectations(t)
+}
+
+func TestFileWillBeUploaded_EncryptedArchivesToggleOff(t *testing.T) {
+	// With the toggle off (the default), encrypted archives pass: the
+	// ZIP inspector skips the unreadable entry and a 7z is not spooled.
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 50<<20)
+
+	encZip := buildEncryptedTestZip(t, "secret.txt", []byte("hidden"))
+	info := &model.FileInfo{
+		Id: "file1", Name: "archive.zip", Path: "20261129/archive.zip",
+		MimeType: "application/zip", Size: int64(len(encZip)), CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(encZip), &bytes.Buffer{})
+	assert.Empty(t, rejectMsg, "an encrypted ZIP must pass with the toggle off")
+
+	enc7z := buildTest7z(t, true)
+	info.Name = "archive.7z"
+	info.Path = "20261129/archive.7z"
+	info.MimeType = "application/x-7z-compressed"
+	info.Size = int64(len(enc7z))
+	_, rejectMsg = p.FileWillBeUploaded(&plugin.Context{}, info, bytes.NewReader(enc7z), &bytes.Buffer{})
+	assert.Empty(t, rejectMsg, "an encrypted 7z must pass with the toggle off")
 	api.AssertExpectations(t)
 }

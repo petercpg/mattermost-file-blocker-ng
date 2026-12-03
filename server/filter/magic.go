@@ -250,3 +250,21 @@ func SniffOfficeMacroType(content []byte) (isMacro bool, detectedType string) {
 func IsVBAProjectEntry(name string) bool {
 	return strings.EqualFold(filepath.Base(name), "vbaProject.bin")
 }
+
+// IsODFMacroEntry reports whether a ZIP entry is an ODF macro: LibreOffice
+// Basic lives under Basic/ (e.g. Basic/Standard/Module1.xba) and Python /
+// JavaScript macros under Scripts/ (e.g. Scripts/python/foo.py). Only the
+// first path segment is checked, so a root-level file merely named
+// "BasicText.xml" does not match. ZIP entry names always use '/', so the
+// split is on '/' and never on the OS separator.
+//
+// An ODF file with an empty macro library (only the script.xlb /
+// dialog.xlb index files, no .xba) still matches: fail-closed, same as
+// treating a docx carrying a vbaProject.bin as a macro document.
+func IsODFMacroEntry(name string) bool {
+	parts := strings.Split(name, "/")
+	if len(parts) < 2 {
+		return false
+	}
+	return strings.EqualFold(parts[0], "Basic") || strings.EqualFold(parts[0], "Scripts")
+}

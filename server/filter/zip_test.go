@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -165,6 +166,85 @@ func TestInspectZipContent_MacroEntry(t *testing.T) {
 	assert.False(t, res.Blocked)
 }
 
+func TestInspectZipContent_ODFMacroEntry(t *testing.T) {
+	// ODF has no docm-vs-docx split: a .odt either carries macros or it
+	// does not, and only the entries inside the ZIP tell. Basic macros
+	// live under Basic/, Python/JavaScript under Scripts/.
+	odtBasic := buildZip(t, map[string][]byte{
+		"mimetype":                   []byte("application/vnd.oasis.opendocument.text"),
+		"content.xml":                []byte("<office:document-content/>"),
+		"META-INF/manifest.xml":      []byte("<manifest:manifest/>"),
+		"Basic/Standard/Module1.xba": []byte("<?xml version=\"1.0\"?><script:module/>"),
+		"Basic/Standard/script.xlb":  []byte("<?xml version=\"1.0\"?><library:library/>"),
+	})
+	res := inspect(t, odtBasic, denyExts(t), ZipInspectConfig{Formats: FormatChecks{OfficeMacro: true}})
+	assert.True(t, res.Blocked)
+	assert.Contains(t, res.ViolatingFile, "Module1.xba")
+	assert.Contains(t, res.ViolatingFile, "Office Macro")
+
+	// Python and JavaScript macros under Scripts/ are caught the same way.
+	odtPython := buildZip(t, map[string][]byte{
+		"mimetype":              []byte("application/vnd.oasis.opendocument.text"),
+		"content.xml":           []byte("<office:document-content/>"),
+		"Scripts/python/foo.py": []byte("def macro():\n    pass\n"),
+	})
+	res = inspect(t, odtPython, denyExts(t), ZipInspectConfig{Formats: FormatChecks{OfficeMacro: true}})
+	assert.True(t, res.Blocked)
+	assert.Contains(t, res.ViolatingFile, "foo.py")
+
+	odtJS := buildZip(t, map[string][]byte{
+		"mimetype":                  []byte("application/vnd.oasis.opendocument.text"),
+		"content.xml":               []byte("<office:document-content/>"),
+		"Scripts/javascript/foo.js": []byte("function macro() {}\n"),
+	})
+	res = inspect(t, odtJS, denyExts(t), ZipInspectConfig{Formats: FormatChecks{OfficeMacro: true}})
+	assert.True(t, res.Blocked)
+	assert.Contains(t, res.ViolatingFile, "foo.js")
+
+	// The same rule covers the other ODF types: an .ods with a Basic
+	// macro is blocked too.
+	odsBasic := buildZip(t, map[string][]byte{
+		"mimetype":                   []byte("application/vnd.oasis.opendocument.spreadsheet"),
+		"content.xml":                []byte("<office:document-content/>"),
+		"Basic/Standard/Module1.xba": []byte("<?xml version=\"1.0\"?><script:module/>"),
+	})
+	res = inspect(t, odsBasic, denyExts(t), ZipInspectConfig{Formats: FormatChecks{OfficeMacro: true}})
+	assert.True(t, res.Blocked)
+	assert.Contains(t, res.ViolatingFile, "Module1.xba")
+
+	// Entry names are matched case-insensitively.
+	odtLower := buildZip(t, map[string][]byte{
+		"mimetype":                   []byte("application/vnd.oasis.opendocument.text"),
+		"content.xml":                []byte("<office:document-content/>"),
+		"basic/standard/module1.xba": []byte("<?xml version=\"1.0\"?><script:module/>"),
+	})
+	res = inspect(t, odtLower, denyExts(t), ZipInspectConfig{Formats: FormatChecks{OfficeMacro: true}})
+	assert.True(t, res.Blocked)
+	assert.Contains(t, res.ViolatingFile, "module1.xba")
+
+	// With the macro checkbox off, a macro-carrying ODT passes.
+	res = inspect(t, odtBasic, denyExts(t), ZipInspectConfig{Formats: FormatChecks{}})
+	assert.False(t, res.Blocked)
+
+	// A macro-free ODT passes with the checkbox on.
+	clean := buildZip(t, map[string][]byte{
+		"mimetype":              []byte("application/vnd.oasis.opendocument.text"),
+		"content.xml":           []byte("<office:document-content/>"),
+		"META-INF/manifest.xml": []byte("<manifest:manifest/>"),
+	})
+	res = inspect(t, clean, denyExts(t), ZipInspectConfig{Formats: FormatChecks{OfficeMacro: true}})
+	assert.False(t, res.Blocked)
+
+	// A root-level file merely starting with "Basic" is not a macro:
+	// only the first path segment counts.
+	tricky := buildZip(t, map[string][]byte{
+		"BasicText.xml": []byte("<office:document-content/>"),
+		"content.xml":   []byte("<office:document-content/>"),
+	})
+	res = inspect(t, tricky, denyExts(t), ZipInspectConfig{Formats: FormatChecks{OfficeMacro: true}})
+	assert.False(t, res.Blocked)
+}
+
 func TestInspectZipContent_HTMLEntry(t *testing.T) {
 	zipBytes := buildZip(t, map[string][]byte{
 		"page.txt": []byte("<!DOCTYPE html><html><body>phishing</body></html>"),
@@ -310,4 +390,147 @@ func TestInspectZipContent_NestedBomb(t *testing.T) {
 	assert.True(t, res.Blocked)
 	assert.True(t, res.Bomb, "nested bombs are checked per level")
 	assert.Contains(t, res.ViolatingFile, "inner.zip")
+}
+
+// buildManyEntryZip builds a ZIP with n empty entries named file0000.txt...
+func buildManyEntryZip(t *testing.T, n int) []byte {
+	t.Helper()
+	buf := new(bytes.Buffer)
+	zw := zip.NewWriter(buf)
+	for i := 0; i < n; i++ {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: fmt.Sprintf("file%04d.txt", i), Method: zip.Store})
+		require.NoError(t, err)
+		_, err = w.Write(nil)
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+func TestInspectZipContent_TooManyEntries(t *testing.T) {
+	// Gap 3: 1001 empty entries with a 1000 limit are rejected before any
+	// entry is decompressed.
+	zipBytes := buildManyEntryZip(t, 1001)
+	res := inspect(t, zipBytes, denyExts(t), ZipInspectConfig{MaxEntries: 1000})
+	assert.True(t, res.Blocked)
+	assert.True(t, res.TooManyEntries)
+	assert.Equal(t, 1001, res.EntryCount)
+	assert.Equal(t, 1000, res.MaxEntries)
+}
+
+func TestInspectZipContent_MaxEntriesBoundary(t *testing.T) {
+	// Exactly 1000 entries is allowed: empty .txt entries have nothing
+	// to block.
+	zipBytes := buildManyEntryZip(t, 1000)
+	res := inspect(t, zipBytes, denyExts(t), ZipInspectConfig{MaxEntries: 1000})
+	assert.False(t, res.Blocked)
+}
+
+func TestInspectZipContent_MaxEntriesUnlimited(t *testing.T) {
+	// MaxEntries 0 means unlimited.
+	zipBytes := buildManyEntryZip(t, 1001)
+	res := inspect(t, zipBytes, denyExts(t), ZipInspectConfig{})
+	assert.False(t, res.Blocked)
+}
+
+func TestInspectZipContent_MaxEntriesNested(t *testing.T) {
+	// The cap is per archive: an outer archive with 1 entry containing
+	// an inner archive with 1001 entries is rejected at the inner level.
+	inner := buildManyEntryZip(t, 1001)
+	outer := buildZip(t, map[string][]byte{"inner.zip": inner})
+	res := inspect(t, outer, denyExts(t), ZipInspectConfig{MaxEntries: 1000})
+	assert.True(t, res.Blocked)
+	assert.True(t, res.TooManyEntries)
+}
+
+// buildEncryptedZip builds a ZIP with one entry whose central-directory
+// flag bit 0 is set (encrypted). Go's archive/zip writer preserves a
+// caller-set Flags bit through CreateHeader; the round-trip assertion
+// proves the fixture really carries the flag, or the test proves
+// nothing about the detector.
+func buildEncryptedZip(t *testing.T, name string, data []byte) []byte {
+	t.Helper()
+	buf := new(bytes.Buffer)
+	zw := zip.NewWriter(buf)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, Flags: 1})
+	require.NoError(t, err)
+	_, err = w.Write(data)
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+	require.NotEmpty(t, zr.File)
+	require.NotZero(t, zr.File[0].Flags&1, "the encrypted flag must survive the writer")
+	return buf.Bytes()
+}
+
+func TestInspectZipContent_EncryptedEntry(t *testing.T) {
+	enc := buildEncryptedZip(t, "secret.txt", []byte("hidden"))
+	neverBlocked := func(ext string) bool { return false }
+
+	// Toggle on: blocked, with the entry named.
+	res := inspect(t, enc, neverBlocked, ZipInspectConfig{BlockEncrypted: true})
+	assert.True(t, res.Encrypted)
+	assert.Contains(t, res.ViolatingFile, "secret.txt")
+
+	// Toggle off: the encrypted entry cannot be opened, so it is skipped
+	// as unreadable, as before.
+	res = inspect(t, enc, neverBlocked, ZipInspectConfig{})
+	assert.False(t, res.Encrypted)
+	assert.False(t, res.Blocked)
+
+	// A plain ZIP passes with the toggle on.
+	plain := buildZip(t, map[string][]byte{"notes.txt": []byte("hello")})
+	res = inspect(t, plain, neverBlocked, ZipInspectConfig{BlockEncrypted: true})
+	assert.False(t, res.Encrypted)
+	assert.False(t, res.Blocked)
+}
+
+func TestInspectZipContent_EncryptedOnlyMode(t *testing.T) {
+	// One blocked-name entry and one encrypted entry: in encrypted-only
+	// mode (toggle on, ZIP inspection off) only the flag scan runs, so
+	// the blocked name does not fire and the encrypted entry does.
+	buf := new(bytes.Buffer)
+	zw := zip.NewWriter(buf)
+	w, err := zw.Create("evil.exe")
+	require.NoError(t, err)
+	_, err = w.Write([]byte{0x4D, 0x5A, 0x90, 0x00})
+	require.NoError(t, err)
+	w, err = zw.CreateHeader(&zip.FileHeader{Name: "secret.txt", Method: zip.Store, Flags: 1})
+	require.NoError(t, err)
+	_, err = w.Write([]byte("hidden"))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	mixed := buf.Bytes()
+
+	isBlocked := func(ext string) bool { return ext == "exe" }
+	res := inspect(t, mixed, isBlocked, ZipInspectConfig{BlockEncrypted: true, EncryptedOnly: true})
+	assert.True(t, res.Encrypted)
+	assert.Contains(t, res.ViolatingFile, "secret.txt")
+	assert.False(t, res.Blocked, "the entry-name check must not run in encrypted-only mode")
+
+	// Full mode keeps the existing order: the blocked name fires first
+	// (evil.exe is the first entry).
+	res = inspect(t, mixed, isBlocked, ZipInspectConfig{BlockEncrypted: true})
+	assert.True(t, res.Blocked)
+	assert.Contains(t, res.ViolatingFile, "evil.exe")
+}
+
+func TestInspectZipContent_EncryptedNestedEntry(t *testing.T) {
+	inner := buildEncryptedZip(t, "secret.txt", []byte("hidden"))
+	outer := buildZip(t, map[string][]byte{"inner.zip": inner})
+	neverBlocked := func(ext string) bool { return false }
+
+	// Full mode follows the recursion: an encrypted entry inside a
+	// nested archive blocks the whole upload.
+	res := inspect(t, outer, neverBlocked, ZipInspectConfig{BlockEncrypted: true})
+	assert.True(t, res.Encrypted)
+	assert.Contains(t, res.ViolatingFile, "inner.zip!secret.txt")
+
+	// Encrypted-only mode does not recurse: reading a nested archive
+	// would mean decompressing the outer entry, and the mode does no
+	// decompression at all.
+	res = inspect(t, outer, neverBlocked, ZipInspectConfig{BlockEncrypted: true, EncryptedOnly: true})
+	assert.False(t, res.Encrypted)
+	assert.False(t, res.Blocked)
 }

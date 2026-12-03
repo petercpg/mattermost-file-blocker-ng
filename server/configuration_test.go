@@ -24,16 +24,17 @@ func TestFormatRejectMessage(t *testing.T) {
 func TestBuildCheckConfig(t *testing.T) {
 	p := &Plugin{}
 	p.setConfiguration(&Configuration{
-		EnableBlocker:        true,
-		FilterMode:           "blacklist",
-		BlockedExtensions:    "exe, bat, sh",
-		EnableDeepInspection: true,
-		BlockExecutables:     true,
-		BlockScripts:         true,
-		BlockOfficeMacros:    true,
-		BlockHTML:            true,
-		BlockArchives:        true,
-		InspectZipArchives:   true,
+		EnableBlocker:          true,
+		FilterMode:             "blacklist",
+		BlockedExtensions:      "exe, bat, sh",
+		EnableDeepInspection:   true,
+		BlockExecutables:       true,
+		BlockScripts:           true,
+		BlockOfficeMacros:      true,
+		BlockHTML:              true,
+		BlockArchives:          true,
+		InspectZipArchives:     true,
+		BlockEncryptedArchives: true,
 	})
 
 	cfg := p.BuildCheckConfig()
@@ -49,11 +50,12 @@ func TestBuildCheckConfig(t *testing.T) {
 	assert.True(t, cfg.Formats.HTML)
 	assert.True(t, cfg.Formats.Archive)
 	assert.True(t, cfg.InspectZipArchives)
+	assert.True(t, cfg.BlockEncryptedArchives)
 }
 
 func TestDefaultConfiguration(t *testing.T) {
-	// v2 defaults: smart detection off, and msi/iso/img/svg are no longer
-	// in the default denylist.
+	// v2 defaults: smart detection off, and msi/iso/img are no longer
+	// in the default denylist (svg was added back 2026-12-03).
 	p := &Plugin{}
 	cfg := p.getConfiguration()
 	assert.True(t, cfg.EnableBlocker)
@@ -64,13 +66,14 @@ func TestDefaultConfiguration(t *testing.T) {
 	assert.True(t, cfg.BlockHTML)
 	assert.True(t, cfg.BlockArchives)
 	assert.True(t, cfg.InspectZipArchives)
+	assert.False(t, cfg.BlockEncryptedArchives, "the encrypted-archive toggle defaults to off")
 
 	denied := p.BuildCheckConfig().BlockedExtensions
-	for _, ext := range []string{"msi", "iso", "img", "svg"} {
+	for _, ext := range []string{"msi", "iso", "img"} {
 		_, blocked := denied[ext]
 		assert.False(t, blocked, "extension %s must not be in the default denylist", ext)
 	}
-	for _, ext := range []string{"exe", "bat", "html", "docm", "jar", "chm"} {
+	for _, ext := range []string{"exe", "bat", "html", "docm", "jar", "chm", "svg"} {
 		_, blocked := denied[ext]
 		assert.True(t, blocked, "extension %s must stay in the default denylist", ext)
 	}
