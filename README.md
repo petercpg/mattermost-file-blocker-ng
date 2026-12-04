@@ -25,7 +25,7 @@ Smart format checks read file content. The checks are off by default. Set `Enabl
 
 - **Executable content.** The plugin reads the magic number at offset 0. The plugin detects Windows PE (`MZ`), Linux ELF, macOS Mach-O, and Windows shortcut (`LNK`).
 - **Script content.** The plugin reads the first 512 bytes. The plugin detects a Unix shebang and common Windows attack strings. Examples are `@echo off`, `powershell.exe -enc`, `certutil`, and `mshta`.
-- **Office macro content.** For `docx`, `xlsx`, and `pptx` files, the plugin looks for `vbaProject.bin`. For `doc`, `xls`, and `ppt` files, the plugin looks for the `_VBA_PROJECT` stream in OLE data. For ODF files, the plugin flags entries under `Basic/` or `Scripts/`.
+- **Macro content.** The plugin looks for `vbaProject.bin` in `docx`, `xlsx`, and `pptx` files. For `doc`, `xls`, and `ppt` files, the plugin looks for the `_VBA_PROJECT` stream in OLE data. For ODF files, the plugin flags entries under `Basic/` or `Scripts/`.
 - **HTML content.** The plugin blocks a file when the first 512 bytes contain `<html>`, `<!DOCTYPE html>`, or `<script>`.
 - **Non-ZIP archive content.** The plugin detects RAR, 7z, and CAB files by magic number. The plugin does not open these files. ZIP files use ZIP inspection instead.
 
@@ -100,18 +100,18 @@ Install and enable the plugin. Then open **System Console > Plugins > File Block
 | :--- | :--- | :--- | :--- |
 | Enable File Blocker | `EnableBlocker` | `true` | Start or stop the plugin checks |
 | Filtering Mode | `FilterMode` | `blacklist` | `blacklist` or `whitelist` |
+| Blocked File Extensions | `BlockedExtensions` | `exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg` | Extensions to block in blacklist mode |
+| Allowed File Extensions | `AllowedExtensions` | `pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip` | Extensions to allow in whitelist mode |
+| Per-Channel Extension Rules | `ChannelRules` | `""` | Channel rules in JSON format |
 | Smart Format Checking | `EnableDeepInspection` | `false` | Read file content for format checks |
 | Block executable content | `BlockExecutables` | `true` | Block PE, ELF, Mach-O, LNK content |
 | Block script content | `BlockScripts` | `true` | Block shebang and ClickFix strings in the first 512 bytes |
-| Block Office macro content | `BlockOfficeMacros` | `true` | Block VBA macros and ODF macro entries |
+| Block macro content | `BlockOfficeMacros` | `true` | Block VBA macros and ODF macro entries |
 | Block HTML content | `BlockHTML` | `true` | Block HTML pages in the first 512 bytes |
 | Block non-ZIP archive content | `BlockArchives` | `true` | Block RAR, 7z, CAB by magic number |
 | Inspect Inside ZIP Archives | `InspectZipArchives` | `true` | Scan names and content inside ZIP files |
 | Block Encrypted Archives | `BlockEncryptedArchives` | `false` | Block archives with encrypted entries |
 | Maximum ZIP Entries | `MaxZipEntries` | `1000` | Entry limit per archive (0 = no limit) |
-| Blocked File Extensions | `BlockedExtensions` | `exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg` | Extensions to block in blacklist mode |
-| Allowed File Extensions | `AllowedExtensions` | `pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip` | Extensions to allow in whitelist mode |
-| Per-Channel Extension Rules | `ChannelRules` | `""` | Channel rules in JSON format |
 | Exempt System Administrators | `AllowSystemAdmins` | `true` | System administrators bypass the checks |
 | Exempt Channel IDs | `ExemptChannelIDs` | `""` | Channels that bypass the checks (comma-separated) |
 | Custom Rejection Message | `CustomRejectMessage` | `""` | Custom message (empty = built-in message) |

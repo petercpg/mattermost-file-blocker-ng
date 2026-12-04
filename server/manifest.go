@@ -33,7 +33,7 @@ const manifestStr = `
     "executable": ""
   },
   "settings_schema": {
-    "header": "### Mattermost File Blocker NG\nConfigure file extension rules and smart format checks to prevent unauthorized or malicious file uploads.",
+    "header": "Configure file extension rules and smart format checks to prevent unauthorized or malicious file uploads.",
     "footer": "For enterprise security assistance or custom rule additions, please consult your organization's IT Security policy.",
     "settings": [
       {
@@ -67,10 +67,40 @@ const manifestStr = `
         "secret": false
       },
       {
+        "key": "BlockedExtensions",
+        "display_name": "Blocked File Extensions (Blacklist Mode):",
+        "type": "text",
+        "help_text": "Comma-separated list of file extensions to block (case-insensitive, e.g. exe, bat, cmd, sh, ps1, dll, lnk). Double extensions (e.g. .pdf.exe) are automatically inspected.",
+        "placeholder": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm",
+        "default": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg",
+        "hosting": "",
+        "secret": false
+      },
+      {
+        "key": "AllowedExtensions",
+        "display_name": "Allowed File Extensions (Whitelist Mode):",
+        "type": "text",
+        "help_text": "Comma-separated list of permitted extensions when Whitelist Mode is selected (e.g. pdf, doc, docx, xls, png, jpg). Any extension not listed will be rejected.",
+        "placeholder": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
+        "default": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
+        "hosting": "",
+        "secret": false
+      },
+      {
+        "key": "ChannelRules",
+        "display_name": "Per-Channel Extension Rules:",
+        "type": "longtext",
+        "help_text": "JSON object mapping a channel ID to that channel's own extension rule, e.g. {\"<channel-id>\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}. A channel rule replaces the global mode and extension list for that channel entirely; it does not inherit the global list. Channels not listed keep using the global rules. Find a channel's ID with /fileblocker status inside that channel. A broken entry is ignored and that channel falls back to the global rules; if the whole JSON is broken, all channel rules are ignored. Problems are logged as warnings.",
+        "placeholder": "{\"channel-id\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}",
+        "default": "",
+        "hosting": "",
+        "secret": false
+      },
+      {
         "key": "EnableDeepInspection",
         "display_name": "Smart Format Checking (inspect file contents):",
         "type": "bool",
-        "help_text": "Read file contents to detect disguised executables, scripts, Office macros, HTML phishing pages and non-ZIP archives even when renamed to .txt or .pdf. Traffic cost: on the web/desktop upload path only the first 1 MB is read (scripts and HTML only the first 512 bytes); on the resumable-upload (session) path the whole file is fetched from storage, up to the server's MaxFileSize (default 50 MB). Off by default: with only extension matching enabled, uploads are not read at all.",
+        "help_text": "Read file contents to detect disguised executables, scripts, macros, HTML phishing pages and non-ZIP archives even when renamed to .txt or .pdf. Traffic cost: on the web/desktop upload path only the first 1 MB is read (scripts and HTML only the first 512 bytes); on the resumable-upload (session) path the whole file is fetched from storage, up to the server's MaxFileSize (default 50 MB). Off by default: with only extension matching enabled, uploads are not read at all.",
         "placeholder": "",
         "default": false,
         "hosting": "",
@@ -98,9 +128,9 @@ const manifestStr = `
       },
       {
         "key": "BlockOfficeMacros",
-        "display_name": "Block Office macro content:",
+        "display_name": "Block macro content:",
         "type": "bool",
-        "help_text": "Block Office documents containing VBA macros: OOXML files (docx/xlsx/pptx) with a vbaProject.bin entry, and legacy OLE files (doc/xls/ppt) containing a _VBA_PROJECT stream. Applies only when smart format checking is enabled.",
+        "help_text": "Block documents that contain macros: OOXML files (docx/xlsx/pptx) with a vbaProject.bin entry, legacy OLE files (doc/xls/ppt) with a _VBA_PROJECT stream, and ZIP entries under Basic/ or Scripts/ (ODF macros). Applies only when smart format checking is enabled.",
         "placeholder": "",
         "default": true,
         "hosting": "",
@@ -153,36 +183,6 @@ const manifestStr = `
         "help_text": "Maximum number of entries a ZIP archive may declare, checked per archive (nested archives are checked per level). An archive over this limit is rejected before its entries are read. 0 means unlimited. Default 1000.",
         "placeholder": "",
         "default": 1000,
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "BlockedExtensions",
-        "display_name": "Blocked File Extensions (Blacklist Mode):",
-        "type": "text",
-        "help_text": "Comma-separated list of file extensions to block (case-insensitive, e.g. exe, bat, cmd, sh, ps1, dll, lnk). Double extensions (e.g. .pdf.exe) are automatically inspected.",
-        "placeholder": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm",
-        "default": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg",
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "AllowedExtensions",
-        "display_name": "Allowed File Extensions (Whitelist Mode):",
-        "type": "text",
-        "help_text": "Comma-separated list of permitted extensions when Whitelist Mode is selected (e.g. pdf, doc, docx, xls, png, jpg). Any extension not listed will be rejected.",
-        "placeholder": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
-        "default": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "ChannelRules",
-        "display_name": "Per-Channel Extension Rules:",
-        "type": "longtext",
-        "help_text": "JSON object mapping a channel ID to that channel's own extension rule, e.g. {\"<channel-id>\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}. A channel rule replaces the global mode and extension list for that channel entirely; it does not inherit the global list. Channels not listed keep using the global rules. Find a channel's ID with /fileblocker status inside that channel. A broken entry is ignored and that channel falls back to the global rules; if the whole JSON is broken, all channel rules are ignored. Problems are logged as warnings.",
-        "placeholder": "{\"channel-id\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}",
-        "default": "",
         "hosting": "",
         "secret": false
       },
