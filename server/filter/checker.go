@@ -142,6 +142,19 @@ var honestMacroExtensions = map[string]struct{}{
 	"docm": {}, "xlsm": {}, "pptm": {},
 }
 
+// macroFormatExtensions are extensions that are macro formats by
+// definition: the format itself declares macro capability, whether or
+// not a given file carries a macro. A legacy .doc/.xls/.ppt is not in
+// this set: most such files carry no macro, so they are judged by
+// content, not by name. The BlockOfficeMacros checkbox blocks these
+// extensions outright, without reading the file.
+var macroFormatExtensions = map[string]struct{}{
+	"docm": {}, "dotm": {},
+	"xlsm": {}, "xltm": {}, "xlam": {}, "xlsb": {},
+	"pptm": {}, "potm": {}, "ppam": {},
+	"vsdm": {}, "vssm": {}, "vstm": {},
+}
+
 // honestHTMLExtensions are extensions that honestly declare HTML content.
 var honestHTMLExtensions = map[string]struct{}{
 	"html": {}, "htm": {},
@@ -202,6 +215,32 @@ func CheckExtension(filename string, cfg CheckConfig) *CheckResult {
 	return nil
 }
 
+// CheckMacroExtension runs the macro-format extension check: when the
+// macro checkbox is on, a file whose extension is a macro format is
+// blocked without reading any bytes. It returns nil when the name passes.
+// The hook runs it as a pre-read short-circuit, and ValidateFile runs it
+// as step 1b, so the two cannot drift (same pattern as CheckExtension).
+func CheckMacroExtension(filename string, cfg CheckConfig) *CheckResult {
+	if !cfg.Enabled || !cfg.Formats.OfficeMacro {
+		return nil
+	}
+	exts := ExtractExtensions(filename)
+	if len(exts) == 0 {
+		return nil
+	}
+	primaryExt := exts[0]
+	if _, isMacro := macroFormatExtensions[primaryExt]; !isMacro {
+		return nil
+	}
+	return &CheckResult{
+		Allowed:    false,
+		ReasonKey:  "reason.macro_extension",
+		ReasonArgs: map[string]string{"ext": primaryExt},
+		Reason:     "副檔名 ." + primaryExt + " 是巨集格式，違反安全性原則",
+		Violation:  "." + primaryExt,
+	}
+}
+
 // ValidateFile performs end-to-end inspection of filename and file content.
 // content is the bytes available for deep inspection: up to 1 MiB of a regular
 // file, or the 512-byte header of an archive (archives are checked by the
@@ -221,6 +260,16 @@ func ValidateFile(
 	// helper runs before any content is read).
 	if extResult := CheckExtension(filename, cfg); extResult != nil {
 		return *extResult
+	}
+
+	// 1b. Macro-format extension check (no content needed): when the macro
+	// checkbox is on, a macro-format extension is blocked outright. This
+	// runs before deep inspection so a macro-format file never needs its
+	// bytes read. It is a format check, not an extension rule: channel
+	// rules replace only the extension check, so it still applies when
+	// a channel rule allows the extension.
+	if macroResult := CheckMacroExtension(filename, cfg); macroResult != nil {
+		return *macroResult
 	}
 
 	exts := ExtractExtensions(filename)

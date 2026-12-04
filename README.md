@@ -25,7 +25,7 @@ Smart format checks read file content. The checks are off by default. Set `Enabl
 
 - **Executable content.** The plugin reads the magic number at offset 0. The plugin detects Windows PE (`MZ`), Linux ELF, macOS Mach-O, and Windows shortcut (`LNK`).
 - **Script content.** The plugin reads the first 512 bytes. The plugin detects a Unix shebang and common Windows attack strings. Examples are `@echo off`, `powershell.exe -enc`, `certutil`, and `mshta`.
-- **Macro content.** The plugin looks for `vbaProject.bin` in `docx`, `xlsx`, and `pptx` files. For `doc`, `xls`, and `ppt` files, the plugin looks for the `_VBA_PROJECT` stream in OLE data. For ODF files, the plugin flags entries under `Basic/` or `Scripts/`.
+- **Macro content.** The plugin blocks macro-enabled formats by extension: `docm`, `dotm`, `xlsm`, `xlsb`, `xltm`, `xlam`, `pptm`, `potm`, `ppam`, `vsdm`, `vssm`, `vstm`. The extension check reads no content. The plugin also looks for `vbaProject.bin` in `docx`, `xlsx`, and `pptx` files. For `doc`, `xls`, and `ppt` files, the plugin looks for the `_VBA_PROJECT` stream in OLE data. For ODF files, the plugin flags entries under `Basic/` or `Scripts/`.
 - **HTML content.** The plugin blocks a file when the first 512 bytes contain `<html>`, `<!DOCTYPE html>`, or `<script>`.
 - **Non-ZIP archive content.** The plugin detects RAR, 7z, and CAB files by magic number. The plugin does not open these files. ZIP files use ZIP inspection instead.
 
@@ -106,7 +106,7 @@ Install and enable the plugin. Then open **System Console > Plugins > File Block
 | Smart Format Checking | `EnableDeepInspection` | `false` | Read file content for format checks |
 | Block executable content | `BlockExecutables` | `true` | Block PE, ELF, Mach-O, LNK content |
 | Block script content | `BlockScripts` | `true` | Block shebang and ClickFix strings in the first 512 bytes |
-| Block macro content | `BlockOfficeMacros` | `true` | Block VBA macros and ODF macro entries |
+| Block macro content | `BlockOfficeMacros` | `true` | Block macro-enabled formats by extension, VBA macros, ODF macro entries |
 | Block HTML content | `BlockHTML` | `true` | Block HTML pages in the first 512 bytes |
 | Block non-ZIP archive content | `BlockArchives` | `true` | Block RAR, 7z, CAB by magic number |
 | Inspect Inside ZIP Archives | `InspectZipArchives` | `true` | Scan names and content inside ZIP files |

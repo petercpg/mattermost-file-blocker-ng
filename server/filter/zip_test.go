@@ -182,6 +182,19 @@ func TestInspectZipContent_ODFMacroEntry(t *testing.T) {
 	assert.Contains(t, res.ViolatingFile, "Module1.xba")
 	assert.Contains(t, res.ViolatingFile, "Macro")
 
+	// An ODF file with an empty macro library (only the script.xlb
+	// index, no .xba module) is still blocked: fail-closed. The
+	// index file itself is the violating entry.
+	odtEmptyLib := buildZip(t, map[string][]byte{
+		"mimetype":                  []byte("application/vnd.oasis.opendocument.text"),
+		"content.xml":               []byte("<office:document-content/>"),
+		"Basic/Standard/script.xlb": []byte("<?xml version=\"1.0\"?><library:library/>"),
+	})
+	res = inspect(t, odtEmptyLib, denyExts(t), ZipInspectConfig{Formats: FormatChecks{OfficeMacro: true}})
+	assert.True(t, res.Blocked)
+	assert.Contains(t, res.ViolatingFile, "script.xlb")
+	assert.Contains(t, res.ViolatingFile, "Macro")
+
 	// Python and JavaScript macros under Scripts/ are caught the same way.
 	odtPython := buildZip(t, map[string][]byte{
 		"mimetype":              []byte("application/vnd.oasis.opendocument.text"),

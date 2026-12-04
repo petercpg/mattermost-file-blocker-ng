@@ -3,6 +3,7 @@ package filter
 import (
 	"archive/zip"
 	"bytes"
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -184,6 +185,58 @@ func TestValidateFile_FormatToggles(t *testing.T) {
 	assert.False(t, res.Allowed)
 }
 
+func TestValidateFile_MacroExtension(t *testing.T) {
+	// A macro-format extension is blocked by the macro checkbox alone:
+	// no content is read, so the verdict holds with nil content and
+	// with deep inspection off. Legacy .doc/.xls/.ppt are not macro
+	// formats: they pass here and are judged by content instead.
+	macroExts := []string{
+		"docm", "dotm", "xlsm", "xltm", "xlam", "xlsb",
+		"pptm", "potm", "ppam", "vsdm", "vssm", "vstm",
+	}
+	cfg := CheckConfig{
+		Enabled: true,
+		Mode:    ModeBlacklist,
+		// Empty denylist: the block must come from the macro check,
+		// not from the extension denylist.
+		BlockedExtensions: map[string]struct{}{},
+		Formats:           FormatChecks{OfficeMacro: true},
+	}
+	for _, ext := range macroExts {
+		res := ValidateFile("report."+ext, nil, cfg, nil)
+		assert.False(t, res.Allowed, "macro format .%s must be blocked", ext)
+		assert.Equal(t, "reason.macro_extension", res.ReasonKey)
+	}
+
+	// Uppercase extension: the match is case-insensitive.
+	res := ValidateFile("REPORT.DOCM", nil, cfg, nil)
+	assert.False(t, res.Allowed)
+	assert.Equal(t, "reason.macro_extension", res.ReasonKey)
+
+	// Macro checkbox off: the same files pass.
+	cfg.Formats = FormatChecks{}
+	for _, ext := range macroExts {
+		res := ValidateFile("report."+ext, nil, cfg, nil)
+		assert.True(t, res.Allowed, "macro format .%s must pass with the checkbox off", ext)
+	}
+
+	// Macro-free formats pass, and legacy Office formats are judged by
+	// content, not by name.
+	cfg.Formats = FormatChecks{OfficeMacro: true}
+	for _, name := range []string{"report.docx", "report.xlsx", "report.pptx", "report.doc", "report.xls", "report.ppt", "report.txt"} {
+		res := ValidateFile(name, nil, cfg, nil)
+		assert.True(t, res.Allowed, "%s must pass the macro-extension check", name)
+	}
+
+	// Whitelist mode: a channel rule that allows .docm does not save it.
+	// Format checks stay global, so the macro check still blocks it.
+	cfg.Mode = ModeWhitelist
+	cfg.AllowedExtensions = map[string]struct{}{"docm": {}}
+	res = ValidateFile("report.docm", nil, cfg, nil)
+	assert.False(t, res.Allowed)
+	assert.Equal(t, "reason.macro_extension", res.ReasonKey)
+}
+
 func TestValidateFile_DeepInspection(t *testing.T) {
 	cfg := CheckConfig{
 		Enabled:              true,
@@ -264,14 +317,22 @@ func TestValidateFile_ZipInspection(t *testing.T) {
 }
 
 // buildZip is a test helper: it returns a ZIP archive with the given entries.
+// Keys are written in sorted order, so the archive order is deterministic:
+// the inspector reports the first matching entry, and a map-built archive
+// would otherwise make that verdict depend on Go's random map iteration.
 func buildZip(t *testing.T, entries map[string][]byte) []byte {
 	t.Helper()
 	buf := new(bytes.Buffer)
 	zw := zip.NewWriter(buf)
-	for name, content := range entries {
+	names := make([]string, 0, len(entries))
+	for name := range entries {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
 		w, err := zw.Create(name)
 		require.NoError(t, err)
-		_, err = w.Write(content)
+		_, err = w.Write(entries[name])
 		require.NoError(t, err)
 	}
 	require.NoError(t, zw.Close())
