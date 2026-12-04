@@ -27,16 +27,17 @@ func TestFormatRejectMessage(t *testing.T) {
 func TestBuildCheckConfig(t *testing.T) {
 	p := &Plugin{}
 	p.setConfiguration(&Configuration{
-		EnableBlocker:        true,
-		FilterMode:           "blacklist",
-		BlockedExtensions:    "exe, bat, sh",
-		EnableDeepInspection: true,
-		BlockExecutables:     true,
-		BlockScripts:         true,
-		BlockOfficeMacros:    true,
-		BlockHTML:            true,
-		BlockArchives:        true,
-		InspectZipArchives:   true,
+		EnableBlocker:          true,
+		FilterMode:             "blacklist",
+		BlockedExtensions:      "exe, bat, sh",
+		EnableDeepInspection:   true,
+		BlockExecutables:       true,
+		BlockScripts:           true,
+		BlockOfficeMacros:      true,
+		BlockHTML:              true,
+		BlockArchives:          true,
+		InspectZipArchives:     true,
+		BlockEncryptedArchives: true,
 	})
 
 	cfg := p.BuildCheckConfig()
@@ -52,6 +53,7 @@ func TestBuildCheckConfig(t *testing.T) {
 	assert.True(t, cfg.Formats.HTML)
 	assert.True(t, cfg.Formats.Archive)
 	assert.True(t, cfg.InspectZipArchives)
+	assert.True(t, cfg.BlockEncryptedArchives)
 }
 
 func TestDefaultConfiguration(t *testing.T) {
@@ -67,6 +69,7 @@ func TestDefaultConfiguration(t *testing.T) {
 	assert.True(t, cfg.BlockHTML)
 	assert.True(t, cfg.BlockArchives)
 	assert.True(t, cfg.InspectZipArchives)
+	assert.False(t, cfg.BlockEncryptedArchives, "the encrypted-archive toggle defaults to off")
 
 	denied := p.BuildCheckConfig().BlockedExtensions
 	for _, ext := range []string{"msi", "iso", "img"} {
