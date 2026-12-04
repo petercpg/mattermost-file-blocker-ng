@@ -84,6 +84,13 @@ jobs:
             dist/sbom.cyclonedx.json
             dist/checksums.txt
           generate_release_notes: true
-          draft: false
+          # Immutable releases: assets can only be attached while the release
+          # is a draft. Create it as a draft, upload everything, publish last.
+          draft: true
           prerelease: ${{ steps.prerelease.outputs.prerelease }}
           make_latest: ${{ steps.prerelease.outputs.prerelease == 'false' }}
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${{ github.ref_name }}" --draft=false
