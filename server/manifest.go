@@ -33,191 +33,257 @@ const manifestStr = `
     "executable": ""
   },
   "settings_schema": {
-    "header": "### Mattermost File Blocker NG\nConfigure file extension rules and smart format checks to prevent unauthorized or malicious file uploads.",
+    "header": "Configure file extension rules and smart format checks to prevent unauthorized or malicious file uploads.",
     "footer": "For enterprise security assistance or custom rule additions, please consult your organization's IT Security policy.",
-    "settings": [
+    "settings": [],
+    "sections": [
       {
-        "key": "EnableBlocker",
-        "display_name": "Enable File Blocker:",
-        "type": "bool",
-        "help_text": "When enabled, the plugin intercepts file uploads and applies filtering rules.",
-        "placeholder": "",
-        "default": true,
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "FilterMode",
-        "display_name": "Filtering Mode:",
-        "type": "dropdown",
-        "help_text": "Choose whether to block specified extensions (Blacklist / Deny List) or only allow specified extensions (Whitelist / Allow List).",
-        "placeholder": "",
-        "default": "blacklist",
-        "options": [
+        "key": "general",
+        "title": "General",
+        "subtitle": "Turn the plugin on or off.",
+        "settings": [
           {
-            "display_name": "Blacklist (Deny specified extensions)",
-            "value": "blacklist"
-          },
-          {
-            "display_name": "Whitelist (Allow ONLY specified extensions)",
-            "value": "whitelist"
+            "key": "EnableBlocker",
+            "display_name": "Enable File Blocker:",
+            "type": "bool",
+            "help_text": "When enabled, the plugin intercepts file uploads and applies filtering rules.",
+            "placeholder": "",
+            "default": true,
+            "hosting": "",
+            "secret": false
           }
         ],
-        "hosting": "",
-        "secret": false
+        "header": "",
+        "footer": "",
+        "custom": false,
+        "fallback": false
       },
       {
-        "key": "EnableDeepInspection",
-        "display_name": "Smart Format Checking (inspect file contents):",
-        "type": "bool",
-        "help_text": "Read file contents to detect disguised executables, scripts, Office macros, HTML phishing pages and non-ZIP archives even when renamed to .txt or .pdf. Traffic cost: on the web/desktop upload path only the first 1 MB is read (scripts and HTML only the first 512 bytes); on the resumable-upload (session) path the whole file is fetched from storage, up to the server's MaxFileSize (default 50 MB). Off by default: with only extension matching enabled, uploads are not read at all.",
-        "placeholder": "",
-        "default": false,
-        "hosting": "",
-        "secret": false
+        "key": "extension_filtering",
+        "title": "Extension filtering",
+        "subtitle": "Decide which file extensions are allowed. Channel rules replace these settings for one channel.",
+        "settings": [
+          {
+            "key": "FilterMode",
+            "display_name": "Filtering Mode:",
+            "type": "dropdown",
+            "help_text": "Choose whether to block specified extensions (Blacklist / Deny List) or only allow specified extensions (Whitelist / Allow List).",
+            "placeholder": "",
+            "default": "blacklist",
+            "options": [
+              {
+                "display_name": "Blacklist (Deny specified extensions)",
+                "value": "blacklist"
+              },
+              {
+                "display_name": "Whitelist (Allow ONLY specified extensions)",
+                "value": "whitelist"
+              }
+            ],
+            "hosting": "",
+            "secret": false
+          },
+          {
+            "key": "BlockedExtensions",
+            "display_name": "Blocked File Extensions (Blacklist Mode):",
+            "type": "text",
+            "help_text": "Comma-separated list of file extensions to block (case-insensitive, e.g. exe, bat, cmd, sh, ps1, dll, lnk). Double extensions (e.g. .pdf.exe) are automatically inspected.",
+            "placeholder": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm",
+            "default": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg",
+            "hosting": "",
+            "secret": false
+          },
+          {
+            "key": "AllowedExtensions",
+            "display_name": "Allowed File Extensions (Whitelist Mode):",
+            "type": "text",
+            "help_text": "Comma-separated list of permitted extensions when Whitelist Mode is selected (e.g. pdf, doc, docx, xls, png, jpg). Any extension not listed will be rejected.",
+            "placeholder": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
+            "default": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
+            "hosting": "",
+            "secret": false
+          },
+          {
+            "key": "ChannelRules",
+            "display_name": "Per-Channel Extension Rules:",
+            "type": "longtext",
+            "help_text": "JSON object mapping a channel ID to that channel's own extension rule, e.g. {\"\u003cchannel-id\u003e\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}. A channel rule replaces the global mode and extension list for that channel entirely; it does not inherit the global list. Channels not listed keep using the global rules. Find a channel's ID with /fileblocker status inside that channel. A broken entry is ignored and that channel falls back to the global rules; if the whole JSON is broken, all channel rules are ignored. Problems are logged as warnings.",
+            "placeholder": "{\"channel-id\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}",
+            "default": "",
+            "hosting": "",
+            "secret": false
+          }
+        ],
+        "header": "",
+        "footer": "",
+        "custom": false,
+        "fallback": false
       },
       {
-        "key": "BlockExecutables",
-        "display_name": "Block executable content:",
-        "type": "bool",
-        "help_text": "Block files whose content is an executable (Windows PE, Linux ELF, macOS Mach-O, Windows shortcut), even when renamed. Applies only when smart format checking is enabled. Unchecked, executable content is not blocked, disguised or not.",
-        "placeholder": "",
-        "default": true,
-        "hosting": "",
-        "secret": false
+        "key": "format_checks",
+        "title": "Smart format checks",
+        "subtitle": "Read file contents to catch disguised files. Each checkbox controls one format.",
+        "settings": [
+          {
+            "key": "EnableDeepInspection",
+            "display_name": "Smart Format Checking (inspect file contents):",
+            "type": "bool",
+            "help_text": "Read file contents to detect disguised executables, scripts, macros, HTML phishing pages and non-ZIP archives even when renamed to .txt or .pdf. Traffic cost: on the web/desktop upload path only the first 1 MB is read (scripts and HTML only the first 512 bytes); on the resumable-upload (session) path the whole file is fetched from storage, up to the server's MaxFileSize (default 50 MB). Off by default: with only extension matching enabled, uploads are not read at all.",
+            "placeholder": "",
+            "default": false,
+            "hosting": "",
+            "secret": false
+          },
+          {
+            "key": "BlockExecutables",
+            "display_name": "Block executable content:",
+            "type": "bool",
+            "help_text": "Block files whose content is an executable (Windows PE, Linux ELF, macOS Mach-O, Windows shortcut), even when renamed. Applies only when smart format checking is enabled. Unchecked, executable content is not blocked, disguised or not.",
+            "placeholder": "",
+            "default": true,
+            "hosting": "",
+            "secret": false
+          },
+          {
+            "key": "BlockScripts",
+            "display_name": "Block script content:",
+            "type": "bool",
+            "help_text": "Block files whose first 512 bytes contain a script shebang or ClickFix command keywords (powershell, cmd.exe, certutil, mshta, ...). Only the first 512 bytes are scanned; anything past that is the user's responsibility. Applies only when smart format checking is enabled.",
+            "placeholder": "",
+            "default": true,
+            "hosting": "",
+            "secret": false
+          },
+          {
+            "key": "BlockOfficeMacros",
+            "display_name": "Block macro content:",
+            "type": "bool",
+            "help_text": "Block documents that contain macros: OOXML files (docx/xlsx/pptx) with a vbaProject.bin entry, legacy OLE files (doc/xls/ppt) with a _VBA_PROJECT stream, and ZIP entries under Basic/ or Scripts/ (ODF macros). Applies only when smart format checking is enabled.",
+            "placeholder": "",
+            "default": true,
+            "hosting": "",
+            "secret": false
+          },
+          {
+            "key": "BlockHTML",
+            "display_name": "Block HTML content:",
+            "type": "bool",
+            "help_text": "Block files whose first 512 bytes look like an HTML page (\u003chtml\u003e, \u003c!DOCTYPE html\u003e or \u003cscript\u003e), even when renamed to .txt. Catches HTML phishing pages. Applies only when smart format checking is enabled.",
+            "placeholder": "",
+            "default": true,
+            "hosting": "",
+            "secret": false
+          },
+          {
+            "key": "BlockArchives",
+            "display_name": "Block non-ZIP archive content:",
+            "type": "bool",
+            "help_text": "Block non-ZIP archives (RAR, 7z, CAB) by their magic bytes. They are blocked, not decompressed. ZIP files are not affected; use 'Inspect Inside ZIP Archives' for those. Applies only when smart format checking is enabled.",
+            "placeholder": "",
+            "default": true,
+            "hosting": "",
+            "secret": false
+          }
+        ],
+        "header": "",
+        "footer": "",
+        "custom": false,
+        "fallback": false
       },
       {
-        "key": "BlockScripts",
-        "display_name": "Block script content:",
-        "type": "bool",
-        "help_text": "Block files whose first 512 bytes contain a script shebang or ClickFix command keywords (powershell, cmd.exe, certutil, mshta, ...). Only the first 512 bytes are scanned; anything past that is the user's responsibility. Applies only when smart format checking is enabled.",
-        "placeholder": "",
-        "default": true,
-        "hosting": "",
-        "secret": false
+        "key": "archive_inspection",
+        "title": "Archive inspection",
+        "subtitle": "Rules for ZIP files and encrypted archives.",
+        "settings": [
+          {
+            "key": "InspectZipArchives",
+            "display_name": "Inspect Inside ZIP Archives:",
+            "type": "bool",
+            "help_text": "When enabled, ZIP uploads are inspected: entry names, entry contents (per the format checks above), and a zip-bomb check (declared total uncompressed size over 1 GB, or whole-archive compression ratio over 100:1). Decompression work is budgeted at the server's MaxFileSize; an archive that exceeds the budget is rejected. No separate size cap: the archive size limit is the server's MaxFileSize.",
+            "placeholder": "",
+            "default": true,
+            "hosting": "",
+            "secret": false
+          },
+          {
+            "key": "BlockEncryptedArchives",
+            "display_name": "Block Encrypted Archives:",
+            "type": "bool",
+            "help_text": "When enabled, archives that contain encrypted content are blocked: ZIP entries with the encryption flag set, RAR files with encrypted entries or encrypted headers, and 7z archives whose header uses AES encryption. Encrypted content cannot be inspected, so any single encrypted entry blocks the whole archive. The extension check runs first as usual. CAB files have no encryption mechanism and are not affected.",
+            "placeholder": "",
+            "default": false,
+            "hosting": "",
+            "secret": false
+          },
+          {
+            "key": "MaxZipEntries",
+            "display_name": "Maximum ZIP Entries:",
+            "type": "number",
+            "help_text": "Maximum number of entries a ZIP archive may declare, checked per archive (nested archives are checked per level). An archive over this limit is rejected before its entries are read. 0 means unlimited. Default 1000.",
+            "placeholder": "",
+            "default": 1000,
+            "hosting": "",
+            "secret": false
+          }
+        ],
+        "header": "",
+        "footer": "",
+        "custom": false,
+        "fallback": false
       },
       {
-        "key": "BlockOfficeMacros",
-        "display_name": "Block Office macro content:",
-        "type": "bool",
-        "help_text": "Block Office documents containing VBA macros: OOXML files (docx/xlsx/pptx) with a vbaProject.bin entry, and legacy OLE files (doc/xls/ppt) containing a _VBA_PROJECT stream. Applies only when smart format checking is enabled.",
-        "placeholder": "",
-        "default": true,
-        "hosting": "",
-        "secret": false
+        "key": "exemptions",
+        "title": "Exemptions",
+        "subtitle": "Who and which channels skip all checks.",
+        "settings": [
+          {
+            "key": "AllowSystemAdmins",
+            "display_name": "Exempt System Administrators:",
+            "type": "bool",
+            "help_text": "Allow system administrators to bypass file upload restrictions.",
+            "placeholder": "",
+            "default": true,
+            "hosting": "",
+            "secret": false
+          },
+          {
+            "key": "ExemptChannelIDs",
+            "display_name": "Exempt Channel IDs:",
+            "type": "text",
+            "help_text": "Comma-separated list of Mattermost Channel IDs where file blocking rules will NOT be enforced (e.g. dedicated IT admin or testing channels).",
+            "placeholder": "channel_id_1, channel_id_2",
+            "default": "",
+            "hosting": "",
+            "secret": false
+          }
+        ],
+        "header": "",
+        "footer": "",
+        "custom": false,
+        "fallback": false
       },
       {
-        "key": "BlockHTML",
-        "display_name": "Block HTML content:",
-        "type": "bool",
-        "help_text": "Block files whose first 512 bytes look like an HTML page (\u003chtml\u003e, \u003c!DOCTYPE html\u003e or \u003cscript\u003e), even when renamed to .txt. Catches HTML phishing pages. Applies only when smart format checking is enabled.",
-        "placeholder": "",
-        "default": true,
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "BlockArchives",
-        "display_name": "Block non-ZIP archive content:",
-        "type": "bool",
-        "help_text": "Block non-ZIP archives (RAR, 7z, CAB) by their magic bytes. They are blocked, not decompressed. ZIP files are not affected; use 'Inspect Inside ZIP Archives' for those. Applies only when smart format checking is enabled.",
-        "placeholder": "",
-        "default": true,
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "InspectZipArchives",
-        "display_name": "Inspect Inside ZIP Archives:",
-        "type": "bool",
-        "help_text": "When enabled, ZIP uploads are inspected: entry names, entry contents (per the format checks above), and a zip-bomb check (declared total uncompressed size over 1 GB, or whole-archive compression ratio over 100:1). Decompression work is budgeted at the server's MaxFileSize; an archive that exceeds the budget is rejected. No separate size cap: the archive size limit is the server's MaxFileSize.",
-        "placeholder": "",
-        "default": true,
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "BlockEncryptedArchives",
-        "display_name": "Block Encrypted Archives:",
-        "type": "bool",
-        "help_text": "When enabled, archives that contain encrypted content are blocked: ZIP entries with the encryption flag set, RAR files with encrypted entries or encrypted headers, and 7z archives whose header uses AES encryption. Encrypted content cannot be inspected, so any single encrypted entry blocks the whole archive. The extension check runs first as usual. CAB files have no encryption mechanism and are not affected.",
-        "placeholder": "",
-        "default": false,
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "MaxZipEntries",
-        "display_name": "Maximum ZIP Entries:",
-        "type": "number",
-        "help_text": "Maximum number of entries a ZIP archive may declare, checked per archive (nested archives are checked per level). An archive over this limit is rejected before its entries are read. 0 means unlimited. Default 1000.",
-        "placeholder": "",
-        "default": 1000,
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "BlockedExtensions",
-        "display_name": "Blocked File Extensions (Blacklist Mode):",
-        "type": "text",
-        "help_text": "Comma-separated list of file extensions to block (case-insensitive, e.g. exe, bat, cmd, sh, ps1, dll, lnk). Double extensions (e.g. .pdf.exe) are automatically inspected.",
-        "placeholder": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm",
-        "default": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg",
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "AllowedExtensions",
-        "display_name": "Allowed File Extensions (Whitelist Mode):",
-        "type": "text",
-        "help_text": "Comma-separated list of permitted extensions when Whitelist Mode is selected (e.g. pdf, doc, docx, xls, png, jpg). Any extension not listed will be rejected.",
-        "placeholder": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
-        "default": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "ChannelRules",
-        "display_name": "Per-Channel Extension Rules:",
-        "type": "longtext",
-        "help_text": "JSON object mapping a channel ID to that channel's own extension rule, e.g. {\"<channel-id>\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}. A channel rule replaces the global mode and extension list for that channel entirely; it does not inherit the global list. Channels not listed keep using the global rules. Find a channel's ID with /fileblocker status inside that channel. A broken entry is ignored and that channel falls back to the global rules; if the whole JSON is broken, all channel rules are ignored. Problems are logged as warnings.",
-        "placeholder": "{\"channel-id\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}",
-        "default": "",
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "AllowSystemAdmins",
-        "display_name": "Exempt System Administrators:",
-        "type": "bool",
-        "help_text": "Allow system administrators to bypass file upload restrictions.",
-        "placeholder": "",
-        "default": true,
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "ExemptChannelIDs",
-        "display_name": "Exempt Channel IDs:",
-        "type": "text",
-        "help_text": "Comma-separated list of Mattermost Channel IDs where file blocking rules will NOT be enforced (e.g. dedicated IT admin or testing channels).",
-        "placeholder": "channel_id_1, channel_id_2",
-        "default": "",
-        "hosting": "",
-        "secret": false
-      },
-      {
-        "key": "CustomRejectMessage",
-        "display_name": "Custom Rejection Message:",
-        "type": "longtext",
-        "help_text": "Optional custom message presented to users when a file upload is blocked. Leave empty to automatically use the user's localized language message (Traditional Chinese / English). Supported placeholders: {{filename}}, {{extension}}, {{reason}}. Zip-bomb rejections always use their own message instead of this template.",
-        "placeholder": "Leave empty to use automatic localized message, or enter custom policy text...",
-        "default": "",
-        "hosting": "",
-        "secret": false
+        "key": "messages",
+        "title": "Messages",
+        "subtitle": "What uploaders see when a file is blocked.",
+        "settings": [
+          {
+            "key": "CustomRejectMessage",
+            "display_name": "Custom Rejection Message:",
+            "type": "longtext",
+            "help_text": "Optional custom message presented to users when a file upload is blocked. Leave empty to automatically use the user's localized language message (Traditional Chinese / English). Supported placeholders: {{filename}}, {{extension}}, {{reason}}. Zip-bomb rejections always use their own message instead of this template.",
+            "placeholder": "Leave empty to use automatic localized message, or enter custom policy text...",
+            "default": "",
+            "hosting": "",
+            "secret": false
+          }
+        ],
+        "header": "",
+        "footer": "",
+        "custom": false,
+        "fallback": false
       }
-    ],
-    "sections": null
+    ]
   }
 }
 `

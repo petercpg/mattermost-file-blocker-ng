@@ -191,7 +191,7 @@ func inspectZipContent(r io.ReaderAt, size int64, isBlocked func(string) bool, f
 		// document carries macros, whatever the outer filename claims.
 		// Name-based only, before any content read.
 		if formats.OfficeMacro && (IsVBAProjectEntry(name) || IsODFMacroEntry(name)) {
-			return ZipInspectResult{Blocked: true, ViolatingFile: name + " (Office Macro)"}
+			return ZipInspectResult{Blocked: true, ViolatingFile: name + " (Macro)"}
 		}
 
 		// 1c. Encrypted entry: flag bit 0 in the central directory means

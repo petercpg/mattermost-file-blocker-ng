@@ -277,7 +277,7 @@ func ValidateFile(
 						Allowed:    false,
 						ReasonKey:  "reason.deep_macro",
 						ReasonArgs: map[string]string{"detail": macroType},
-						Reason:     "檔案內容含有 Office 巨集 (" + macroType + ")，違反安全性原則",
+						Reason:     "檔案內容含有巨集 (" + macroType + ")，違反安全性原則",
 						Violation:  macroType,
 					}
 				}

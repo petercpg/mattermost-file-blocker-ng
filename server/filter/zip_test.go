@@ -180,7 +180,7 @@ func TestInspectZipContent_ODFMacroEntry(t *testing.T) {
 	res := inspect(t, odtBasic, denyExts(t), ZipInspectConfig{Formats: FormatChecks{OfficeMacro: true}})
 	assert.True(t, res.Blocked)
 	assert.Contains(t, res.ViolatingFile, "Module1.xba")
-	assert.Contains(t, res.ViolatingFile, "Office Macro")
+	assert.Contains(t, res.ViolatingFile, "Macro")
 
 	// Python and JavaScript macros under Scripts/ are caught the same way.
 	odtPython := buildZip(t, map[string][]byte{
