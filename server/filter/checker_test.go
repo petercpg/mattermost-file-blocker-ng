@@ -3,6 +3,7 @@ package filter
 import (
 	"archive/zip"
 	"bytes"
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -316,14 +317,22 @@ func TestValidateFile_ZipInspection(t *testing.T) {
 }
 
 // buildZip is a test helper: it returns a ZIP archive with the given entries.
+// Keys are written in sorted order, so the archive order is deterministic:
+// the inspector reports the first matching entry, and a map-built archive
+// would otherwise make that verdict depend on Go's random map iteration.
 func buildZip(t *testing.T, entries map[string][]byte) []byte {
 	t.Helper()
 	buf := new(bytes.Buffer)
 	zw := zip.NewWriter(buf)
-	for name, content := range entries {
+	names := make([]string, 0, len(entries))
+	for name := range entries {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
 		w, err := zw.Create(name)
 		require.NoError(t, err)
-		_, err = w.Write(content)
+		_, err = w.Write(entries[name])
 		require.NoError(t, err)
 	}
 	require.NoError(t, zw.Close())
