@@ -61,7 +61,10 @@
   "reason.zip_too_large": "The ZIP archive exceeds the server's maximum file size and cannot be verified. The upload was rejected.",
   "reason.zip_not_allowed": "The ZIP archive contains a file that is not in the allowlist: {{file}}.",
   "reason.zip_bomb": "This archive would expand to an abnormal size (suspected zip bomb) and has been blocked.",
+  "reason.zip_too_many_entries": "The ZIP archive contains {{count}} entries, over the limit of {{max}}. The upload was rejected as a precaution.",
   "reason.zip_budget": "The ZIP archive expands beyond the inspection budget and cannot be fully verified. The upload was rejected.",
   "reason.zip_inconsistent": "The ZIP archive's directory does not match its contents and cannot be verified. The upload was rejected.",
+  "reason.encrypted_archive": "This archive contains encrypted content that cannot be inspected and has been blocked.",
+  "reason.archive_too_large": "This archive exceeds the server's maximum file size and cannot be verified. The upload was rejected.",
   "cmd.not_permitted": "⛔ This command is only available to system administrators."
 }

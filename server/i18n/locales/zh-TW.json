@@ -61,7 +61,10 @@
   "reason.zip_too_large": "ZIP 壓縮檔超過伺服器允許的最大檔案大小，無法驗證內容，基於安全考量拒絕上傳。",
   "reason.zip_not_allowed": "ZIP 壓縮檔內含有不在允許清單中的檔案：{{file}}。",
   "reason.zip_bomb": "這個壓縮檔解壓縮後的大小異常（疑似 zip bomb），已被阻擋。",
+  "reason.zip_too_many_entries": "ZIP 壓縮檔內有 {{count}} 個檔案，超過上限 {{max}} 個，無法完整驗證，基於安全考量拒絕上傳。",
   "reason.zip_budget": "ZIP 壓縮檔解壓縮後超出檢查預算，無法完整驗證，基於安全考量拒絕上傳。",
   "reason.zip_inconsistent": "ZIP 壓縮檔的目錄與實際內容不符，無法驗證內容，基於安全考量拒絕上傳。",
+  "reason.encrypted_archive": "這個壓縮檔含有加密內容，無法檢查，已被阻擋。",
+  "reason.archive_too_large": "這個壓縮檔超過伺服器允許的最大檔案大小，無法驗證內容，基於安全考量拒絕上傳。",
   "cmd.not_permitted": "⛔ 這個指令僅限系統管理員使用。"
 }

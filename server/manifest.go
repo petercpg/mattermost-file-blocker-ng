@@ -18,9 +18,9 @@ const manifestStr = `
   "description": "Block file uploads based on configurable extensions and smart format checks to protect against malware and ClickFix attacks.",
   "homepage_url": "https://github.com/petercpg/mattermost-file-blocker-ng",
   "support_url": "https://github.com/petercpg/mattermost-file-blocker-ng/issues",
-  "release_notes_url": "https://github.com/petercpg/mattermost-file-blocker-ng/releases/tag/v0.1.2",
+  "release_notes_url": "https://github.com/petercpg/mattermost-file-blocker-ng/releases/tag/v0.2.0-dev2",
   "icon_path": "assets/icon.svg",
-  "version": "0.1.2",
+  "version": "0.2.0-dev2",
   "min_server_version": "11.7.0",
   "server": {
     "executables": {
@@ -133,6 +133,26 @@ const manifestStr = `
         "help_text": "When enabled, ZIP uploads are inspected: entry names, entry contents (per the format checks above), and a zip-bomb check (declared total uncompressed size over 1 GB, or whole-archive compression ratio over 100:1). Decompression work is budgeted at the server's MaxFileSize; an archive that exceeds the budget is rejected. No separate size cap: the archive size limit is the server's MaxFileSize.",
         "placeholder": "",
         "default": true,
+        "hosting": "",
+        "secret": false
+      },
+      {
+        "key": "BlockEncryptedArchives",
+        "display_name": "Block Encrypted Archives:",
+        "type": "bool",
+        "help_text": "When enabled, archives that contain encrypted content are blocked: ZIP entries with the encryption flag set, RAR files with encrypted entries or encrypted headers, and 7z archives whose header uses AES encryption. Encrypted content cannot be inspected, so any single encrypted entry blocks the whole archive. The extension check runs first as usual. CAB files have no encryption mechanism and are not affected.",
+        "placeholder": "",
+        "default": false,
+        "hosting": "",
+        "secret": false
+      },
+      {
+        "key": "MaxZipEntries",
+        "display_name": "Maximum ZIP Entries:",
+        "type": "number",
+        "help_text": "Maximum number of entries a ZIP archive may declare, checked per archive (nested archives are checked per level). An archive over this limit is rejected before its entries are read. 0 means unlimited. Default 1000.",
+        "placeholder": "",
+        "default": 1000,
         "hosting": "",
         "secret": false
       },

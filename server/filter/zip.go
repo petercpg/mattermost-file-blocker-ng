@@ -40,6 +40,20 @@ type ZipInspectConfig struct {
 	// Budget caps all decompressed bytes read across one archive (and its
 	// nested archives). <= 0 means DefaultMaxFileSize.
 	Budget int64
+	// MaxEntries caps the entries one archive may declare, checked per
+	// archive (nested archives are checked per level, not cumulatively).
+	// <= 0 means unlimited.
+	MaxEntries int
+	// BlockEncrypted reports entries with the encryption flag set
+	// (central-directory flag bit 0): their contents cannot be
+	// inspected, so any single encrypted entry blocks the whole archive.
+	BlockEncrypted bool
+	// EncryptedOnly runs only the encrypted-entry scan: the central
+	// directory flags and nothing else. No bomb check, no entry
+	// name/content checks, no recursion into nested archives, no
+	// decompression at all. Set when the encrypted-archive toggle is
+	// on but ZIP inspection is off.
+	EncryptedOnly bool
 }
 
 // ZipInspectResult is the outcome of one archive inspection.
@@ -60,7 +74,18 @@ type ZipInspectResult struct {
 	// the declared uncompressed size, so a directory that declares less
 	// than the entry really holds (or more, for a truncated entry) fails
 	// the read. The archive cannot be verified and is rejected.
-	Inconsistent  bool
+	Inconsistent bool
+	// TooManyEntries is set when the archive declares more entries than
+	// the configured MaxEntries. EntryCount and MaxEntries carry the
+	// numbers.
+	TooManyEntries bool
+	EntryCount     int
+	MaxEntries     int
+	// Encrypted is set when an entry carries the encryption flag
+	// (central-directory flag bit 0): its contents cannot be inspected.
+	// Any single encrypted entry blocks the whole archive; ViolatingFile
+	// names it.
+	Encrypted     bool
 	ViolatingFile string
 }
 
@@ -82,13 +107,47 @@ func InspectZipContent(r io.ReaderAt, size int64, isBlocked func(string) bool, c
 		budget = DefaultMaxFileSize
 	}
 	b := &zipInspectBudget{remaining: budget}
-	return inspectZipContent(r, size, isBlocked, cfg.Formats, 0, b)
+	return inspectZipContent(r, size, isBlocked, cfg.Formats, cfg.MaxEntries, 0, b, cfg.BlockEncrypted, cfg.EncryptedOnly)
 }
 
-func inspectZipContent(r io.ReaderAt, size int64, isBlocked func(string) bool, formats FormatChecks, depth int, budget *zipInspectBudget) ZipInspectResult {
+func inspectZipContent(r io.ReaderAt, size int64, isBlocked func(string) bool, formats FormatChecks, maxEntries int, depth int, budget *zipInspectBudget, blockEncrypted bool, encryptedOnly bool) ZipInspectResult {
 	zr, err := zip.NewReader(r, size)
 	if err != nil {
 		return ZipInspectResult{}
+	}
+
+	if encryptedOnly {
+		// Encrypted-only mode: the toggle is on but ZIP inspection is
+		// off. Scan the central-directory flags and nothing else: no
+		// bomb check, no entry name/content checks, no recursion into
+		// nested archives, no decompression at all. (A nested archive's
+		// entries are not scanned: reading them would mean
+		// decompressing the outer entry.)
+		if blockEncrypted {
+			for _, f := range zr.File {
+				if f.FileInfo().IsDir() {
+					continue
+				}
+				if f.Flags&1 != 0 {
+					return ZipInspectResult{Encrypted: true, ViolatingFile: f.Name}
+				}
+			}
+		}
+		return ZipInspectResult{}
+	}
+
+	// Entry-count cap: an archive with tens of thousands of (possibly
+	// empty) entries passes the size/ratio bomb checks but forces
+	// unbounded loop iterations. Reject before iterating entries. The
+	// check is per archive: nested archives are checked again at their
+	// own level when the recursion reaches them.
+	if maxEntries > 0 && len(zr.File) > maxEntries {
+		return ZipInspectResult{
+			Blocked:        true,
+			TooManyEntries: true,
+			EntryCount:     len(zr.File),
+			MaxEntries:     maxEntries,
+		}
 	}
 
 	// Zip-bomb check: read the central directory before any decompression,
@@ -127,10 +186,22 @@ func inspectZipContent(r io.ReaderAt, size int64, isBlocked func(string) bool, f
 			}
 		}
 
-		// 1b. Macro entry: a vbaProject.bin inside an OOXML document means
-		// the document carries macros, whatever the outer filename claims.
-		if formats.OfficeMacro && IsVBAProjectEntry(name) {
+		// 1b. Macro entry: a vbaProject.bin inside an OOXML document, or a
+		// Basic/ or Scripts/ entry inside an ODF document, means the
+		// document carries macros, whatever the outer filename claims.
+		// Name-based only, before any content read.
+		if formats.OfficeMacro && (IsVBAProjectEntry(name) || IsODFMacroEntry(name)) {
 			return ZipInspectResult{Blocked: true, ViolatingFile: name + " (Office Macro)"}
+		}
+
+		// 1c. Encrypted entry: flag bit 0 in the central directory means
+		// the entry is encrypted and its contents cannot be inspected
+		// (Go's zip reader cannot open it either). Any single encrypted
+		// entry blocks the whole archive. Before any content read: an
+		// encrypted entry must not fall through to the unreadable-entry
+		// skip below.
+		if blockEncrypted && file.Flags&1 != 0 {
+			return ZipInspectResult{Encrypted: true, ViolatingFile: name}
 		}
 
 		// 2. Entry content: sniff for the enabled formats, and follow
@@ -180,7 +251,7 @@ func inspectZipContent(r io.ReaderAt, size int64, isBlocked func(string) bool, f
 		if IsZipArchive(data) || strings.EqualFold(filepath.Ext(name), ".zip") {
 			// Nested archives are bomb-checked per level, against their
 			// own actually-read byte count.
-			if inner := inspectZipContent(bytes.NewReader(data), int64(len(data)), isBlocked, formats, depth+1, budget); inner.Blocked {
+			if inner := inspectZipContent(bytes.NewReader(data), int64(len(data)), isBlocked, formats, maxEntries, depth+1, budget, blockEncrypted, encryptedOnly); inner.Blocked || inner.Encrypted {
 				inner.ViolatingFile = name + "!" + inner.ViolatingFile
 				return inner
 			}

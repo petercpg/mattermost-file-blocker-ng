@@ -391,3 +391,120 @@ func TestValidateFile_WhitelistZip(t *testing.T) {
 	res = ValidateFile("archive.zip", zipBytes[:16], cfg, zipInspectorFor(t, zipBytes))
 	assert.True(t, res.Allowed)
 }
+
+func TestValidateFile_EncryptedArchives(t *testing.T) {
+	encZip := buildEncryptedZip(t, "secret.txt", []byte("hidden"))
+	plainZip := buildZip(t, map[string][]byte{"notes.txt": []byte("hello")})
+	encRar4 := rar4Archive(
+		rar4MainHeader(t, false),
+		rar4FileHeader(t, "secret.txt", true, []byte("hello")),
+		rar4Block(0x7B, 0, nil, nil),
+	)
+	plainRar4 := rar4Archive(
+		rar4MainHeader(t, false),
+		rar4FileHeader(t, "notes.txt", false, []byte("hello")),
+		rar4Block(0x7B, 0, nil, nil),
+	)
+	encRar5 := rar5Archive(
+		rar5Header(1, 0, nil, nil),
+		rar5Header(2, 0x0003, rar5ExtraRecord(1, []byte{0x01}), []byte{0xAA}),
+		rar5Header(5, 0, nil, nil),
+	)
+	enc7z := buildTest7z(t, true)
+	plain7z := buildTest7z(t, false)
+
+	zipInspector := func(zipBytes []byte) func(isBlocked func(string) bool) ZipInspectResult {
+		return func(isBlocked func(string) bool) ZipInspectResult {
+			return InspectZipContent(bytes.NewReader(zipBytes), int64(len(zipBytes)), isBlocked, ZipInspectConfig{BlockEncrypted: true})
+		}
+	}
+	sevenZInspector := func(z7 []byte) func(isBlocked func(string) bool) ZipInspectResult {
+		return func(isBlocked func(string) bool) ZipInspectResult {
+			return Inspect7zEncryption(bytes.NewReader(z7), int64(len(z7)))
+		}
+	}
+
+	// Encrypted ZIP: blocked by the toggle, with its own reason key.
+	cfg := CheckConfig{
+		Enabled:                true,
+		Mode:                   ModeBlacklist,
+		BlockedExtensions:      map[string]struct{}{},
+		BlockEncryptedArchives: true,
+	}
+	res := ValidateFile("secret.zip", encZip[:16], cfg, zipInspector(encZip))
+	assert.False(t, res.Allowed)
+	assert.Equal(t, "reason.encrypted_archive", res.ReasonKey)
+	assert.True(t, res.EncryptedArchive)
+
+	// Toggle off: the same archive passes (no inspector, no RAR walk).
+	cfgOff := cfg
+	cfgOff.BlockEncryptedArchives = false
+	res = ValidateFile("secret.zip", encZip[:16], cfgOff, nil)
+	assert.True(t, res.Allowed)
+
+	// Plain ZIP passes with the toggle on.
+	res = ValidateFile("notes.zip", plainZip[:16], cfg, zipInspector(plainZip))
+	assert.True(t, res.Allowed)
+
+	// Encrypted RAR (v4 file flag, v5 extra record): blocked with no
+	// inspector — the walk reads the content bytes directly.
+	res = ValidateFile("secret.rar", encRar4, cfg, nil)
+	assert.False(t, res.Allowed)
+	assert.Equal(t, "reason.encrypted_archive", res.ReasonKey)
+	res = ValidateFile("secret.rar", encRar5, cfg, nil)
+	assert.False(t, res.Allowed)
+	assert.Equal(t, "reason.encrypted_archive", res.ReasonKey)
+
+	// Plain RAR passes.
+	res = ValidateFile("notes.rar", plainRar4, cfg, nil)
+	assert.True(t, res.Allowed)
+
+	// Encrypted 7z: blocked; plain 7z passes.
+	res = ValidateFile("secret.7z", enc7z, cfg, sevenZInspector(enc7z))
+	assert.False(t, res.Allowed)
+	assert.Equal(t, "reason.encrypted_archive", res.ReasonKey)
+	res = ValidateFile("notes.7z", plain7z, cfg, sevenZInspector(plain7z))
+	assert.True(t, res.Allowed)
+
+	// Extension interplay: the extension check runs first. A blacklisted
+	// archive is rejected at step 1, whatever the toggle says; a
+	// whitelisted encrypted archive is rejected by the toggle.
+	blockedZip := cfg
+	blockedZip.BlockedExtensions = map[string]struct{}{"zip": {}}
+	res = ValidateFile("secret.zip", encZip[:16], blockedZip, zipInspector(encZip))
+	assert.False(t, res.Allowed)
+	assert.Equal(t, "reason.blacklist_extension", res.ReasonKey)
+
+	blockedRar := cfg
+	blockedRar.BlockedExtensions = map[string]struct{}{"rar": {}}
+	res = ValidateFile("secret.rar", encRar4, blockedRar, nil)
+	assert.Equal(t, "reason.blacklist_extension", res.ReasonKey)
+
+	blocked7z := cfg
+	blocked7z.BlockedExtensions = map[string]struct{}{"7z": {}}
+	res = ValidateFile("secret.7z", enc7z, blocked7z, sevenZInspector(enc7z))
+	assert.Equal(t, "reason.blacklist_extension", res.ReasonKey)
+
+	whiteZip := cfg
+	whiteZip.Mode = ModeWhitelist
+	// txt is allowlisted too, so the inner entry passes the name check
+	// and the toggle is what blocks the archive.
+	whiteZip.AllowedExtensions = map[string]struct{}{"zip": {}, "txt": {}}
+	res = ValidateFile("secret.zip", encZip[:16], whiteZip, zipInspector(encZip))
+	assert.False(t, res.Allowed)
+	assert.Equal(t, "reason.encrypted_archive", res.ReasonKey)
+
+	whiteRar := cfg
+	whiteRar.Mode = ModeWhitelist
+	whiteRar.AllowedExtensions = map[string]struct{}{"rar": {}}
+	res = ValidateFile("secret.rar", encRar4, whiteRar, nil)
+	assert.False(t, res.Allowed)
+	assert.Equal(t, "reason.encrypted_archive", res.ReasonKey)
+
+	white7z := cfg
+	white7z.Mode = ModeWhitelist
+	white7z.AllowedExtensions = map[string]struct{}{"7z": {}}
+	res = ValidateFile("secret.7z", enc7z, white7z, sevenZInspector(enc7z))
+	assert.False(t, res.Allowed)
+	assert.Equal(t, "reason.encrypted_archive", res.ReasonKey)
+}
