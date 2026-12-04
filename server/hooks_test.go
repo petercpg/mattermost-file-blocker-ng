@@ -587,6 +587,29 @@ func TestFileWillBeUploaded_ShortCircuitBlockedExtensionReadsNothing(t *testing.
 	api.AssertExpectations(t)
 }
 
+func TestFileWillBeUploaded_ShortCircuitMacroExtensionReadsNothing(t *testing.T) {
+	// A macro-format extension is rejected by the macro checkbox before
+	// any byte is read, even when the extension is not in the denylist
+	// (.dotm is not in fullCheckConfig's denylist). The mock has no
+	// ReadFile expectation: any call panics.
+	api := &plugintest.API{}
+	p := pluginWithoutServerConfig(t, api, fullCheckConfig())
+	api.On("LogWarn", anyArgs(13)...).Return()
+
+	pe := []byte{0x4D, 0x5A, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00}
+	stream := &trackingReader{r: bytes.NewReader(pe)}
+	out := &bytes.Buffer{}
+	info := &model.FileInfo{
+		Id: "file1", Name: "report.dotm", Path: "20261129/report.dotm",
+		MimeType: "application/octet-stream", Size: int64(len(pe)), CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, stream, out)
+	assert.NotEmpty(t, rejectMsg, "macro-format extension must be rejected")
+	assert.Zero(t, stream.reads, "short-circuit must not read the stream")
+	assert.Zero(t, out.Len(), "output must stay untouched")
+	api.AssertExpectations(t)
+}
+
 func TestFileWillBeUploaded_ShortCircuitWhitelistReadsNothing(t *testing.T) {
 	// Gap 1, whitelist mode: a name whose extension is not allowed is
 	// rejected before any byte is read.

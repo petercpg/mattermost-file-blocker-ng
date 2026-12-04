@@ -5,6 +5,7 @@
   "reason.deep_executable": "檔案內容特徵探測為可執行二進位檔（{{detail}}），違反安全性原則",
   "reason.deep_script": "檔案內容含有指令碼或指令特徵（{{detail}}），已遭攔截",
   "reason.deep_macro": "檔案內容含有巨集（{{detail}}），違反安全性原則",
+  "reason.macro_extension": "副檔名 .{{ext}} 是巨集格式，違反安全性原則",
   "reason.deep_html": "檔案內容疑似 HTML 網頁（{{detail}}），違反安全性原則",
   "reason.deep_archive": "檔案內容為壓縮檔（{{detail}}），違反安全性原則",
   "reason.zip_restricted": "ZIP 壓縮檔內含有受封鎖的可能危險檔案：{{file}}",

@@ -18,7 +18,7 @@
   },
   "settings_schema": {
     "header": "Configure file extension rules and smart format checks to prevent unauthorized or malicious file uploads.",
-    "footer": "For enterprise security assistance or custom rule additions, please consult your organization's IT Security policy.",
+    "footer": "",
     "settings": [],
     "sections": [
       {
@@ -118,7 +118,7 @@
             "key": "BlockOfficeMacros",
             "display_name": "Block macro content:",
             "type": "bool",
-            "help_text": "Block documents that contain macros: OOXML files (docx/xlsx/pptx) with a vbaProject.bin entry, legacy OLE files (doc/xls/ppt) with a _VBA_PROJECT stream, and ZIP entries under Basic/ or Scripts/ (ODF macros). Applies only when smart format checking is enabled.",
+            "help_text": "Block macro content: macro-enabled formats (.docm, .dotm, .xlsm, .xlsb, .xltm, .xlam, .pptm, .potm, .ppam, .vsdm, .vssm, .vstm) are blocked by extension. OOXML files with a vbaProject.bin entry, legacy OLE files with a _VBA_PROJECT stream, and ODF entries under Basic/ or Scripts/ are also blocked.",
             "placeholder": "",
             "default": true
           },

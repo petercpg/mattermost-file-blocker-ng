@@ -135,6 +135,14 @@ func (p *Plugin) FileWillBeUploaded(
 		return nil, p.rejectWithResult(info, *extResult, userLocale, config)
 	}
 
+	// Short-circuit: a macro-format extension is blocked by the macro
+	// checkbox without reading any bytes, same as the extension verdict
+	// above. This uses the same helper as ValidateFile step 1b, so the
+	// two cannot drift.
+	if macroResult := filter.CheckMacroExtension(info.Name, cfg); macroResult != nil {
+		return nil, p.rejectWithResult(info, *macroResult, userLocale, config)
+	}
+
 	// 4. Read file content, but only when a content check is enabled.
 	// Extension-only mode never touches the stream: no bytes are read and
 	// no ReadFile fallback runs. The stream may be empty even for a
