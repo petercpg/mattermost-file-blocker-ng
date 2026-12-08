@@ -18,9 +18,9 @@ const manifestStr = `
   "description": "Block file uploads based on configurable extensions and smart format checks to protect against malware and ClickFix attacks.",
   "homepage_url": "https://github.com/petercpg/mattermost-file-blocker-ng",
   "support_url": "https://github.com/petercpg/mattermost-file-blocker-ng/issues",
-  "release_notes_url": "https://github.com/petercpg/mattermost-file-blocker-ng/releases/tag/v0.2.0-dev2",
+  "release_notes_url": "https://github.com/petercpg/mattermost-file-blocker-ng/releases/tag/v0.2.0-dev5",
   "icon_path": "assets/icon.svg",
-  "version": "0.2.0-dev2",
+  "version": "0.2.0-dev5",
   "min_server_version": "11.7.0",
   "server": {
     "executables": {
