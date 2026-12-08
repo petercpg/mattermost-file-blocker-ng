@@ -56,6 +56,16 @@ func (c *Configuration) Clone() *Configuration {
 	return &clone
 }
 
+// defaultBlockedExtensions and defaultAllowedExtensions are the
+// built-in extension lists. They apply whenever the stored setting is
+// empty: the server only merges manifest defaults from the top-level
+// settings list, never from sections, so an unset or never-saved list
+// reaches the plugin as "". An empty list therefore means "not
+// configured", never "block nothing" or "allow nothing" — otherwise a
+// missing save silently turns the extension check off.
+const defaultBlockedExtensions = "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg"
+const defaultAllowedExtensions = "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip"
+
 // getConfiguration returns the current plugin configuration in a thread-safe manner.
 func (p *Plugin) getConfiguration() *Configuration {
 	p.configurationLock.RLock()
@@ -74,8 +84,8 @@ func (p *Plugin) getConfiguration() *Configuration {
 			InspectZipArchives:     true,
 			BlockEncryptedArchives: false,
 			MaxZipEntries:          1000,
-			BlockedExtensions:      "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg",
-			AllowedExtensions:      "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
+			BlockedExtensions:      defaultBlockedExtensions,
+			AllowedExtensions:      defaultAllowedExtensions,
 			AllowSystemAdmins:      true,
 			CustomRejectMessage:    "",
 		}
@@ -99,6 +109,28 @@ func (p *Plugin) OnConfigurationChange() error {
 	// Load the public configuration fields from the Mattermost server.
 	if err := p.API.LoadPluginConfiguration(configuration); err != nil {
 		return errors.Wrap(err, "failed to load plugin configuration")
+	}
+
+	// The server never applies manifest defaults for settings that live
+	// in sections, so an unset or never-saved list arrives as "". Fill
+	// it from the built-in default, and say so in the log: an empty
+	// denylist would otherwise silently block nothing. FilterMode
+	// defaults to blacklist the same way (BuildCheckConfig already
+	// treats anything non-whitelist as blacklist).
+	if configuration.BlockedExtensions == "" {
+		configuration.BlockedExtensions = defaultBlockedExtensions
+		if p.API != nil {
+			p.API.LogWarn("BlockedExtensions is empty, using the built-in default denylist")
+		}
+	}
+	if configuration.AllowedExtensions == "" {
+		configuration.AllowedExtensions = defaultAllowedExtensions
+		if p.API != nil {
+			p.API.LogWarn("AllowedExtensions is empty, using the built-in default allowlist")
+		}
+	}
+	if configuration.FilterMode == "" {
+		configuration.FilterMode = "blacklist"
 	}
 
 	// Validate the per-channel rules now, so a bad setting is reported once

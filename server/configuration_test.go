@@ -265,13 +265,62 @@ func TestOnConfigurationChange_ChannelRulesWarnings(t *testing.T) {
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		cfg := args.Get(0).(*Configuration)
 		*cfg = Configuration{
-			EnableBlocker: true,
-			ChannelRules:  `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`,
+			EnableBlocker:     true,
+			FilterMode:        "blacklist",
+			BlockedExtensions: "exe",
+			AllowedExtensions: "pdf",
+			ChannelRules:      `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`,
 		}
 	}).Return(nil)
 	p = &Plugin{}
 	p.API = api
 	require.NoError(t, p.OnConfigurationChange())
+	api.AssertNotCalled(t, "LogWarn", mock.Anything)
+	api.AssertExpectations(t)
+}
+
+func TestOnConfigurationChange_EmptyExtensionListsUseDefaults(t *testing.T) {
+	// The server never applies manifest defaults for settings that live
+	// in sections, so an unset or never-saved list arrives as "". An
+	// empty list must fall back to the built-in default, never silently
+	// turn the extension check off.
+	api := &plugintest.API{}
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		cfg := args.Get(0).(*Configuration)
+		*cfg = Configuration{
+			EnableBlocker: true,
+			FilterMode:    "",
+		}
+	}).Return(nil)
+	api.On("LogWarn", mock.Anything).Return()
+	p := &Plugin{}
+	p.API = api
+	require.NoError(t, p.OnConfigurationChange())
+	cfg := p.getConfiguration()
+	assert.Equal(t, "blacklist", cfg.FilterMode)
+	assert.Equal(t, defaultBlockedExtensions, cfg.BlockedExtensions)
+	assert.Equal(t, defaultAllowedExtensions, cfg.AllowedExtensions)
+	assert.Contains(t, p.BuildCheckConfig().BlockedExtensions, "exe")
+	api.AssertCalled(t, "LogWarn", mock.Anything)
+	api.AssertExpectations(t)
+
+	// A saved list is respected and logs nothing.
+	api = &plugintest.API{}
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		cfg := args.Get(0).(*Configuration)
+		*cfg = Configuration{
+			EnableBlocker:     true,
+			FilterMode:        "blacklist",
+			BlockedExtensions: "exe",
+			AllowedExtensions: "pdf",
+		}
+	}).Return(nil)
+	p = &Plugin{}
+	p.API = api
+	require.NoError(t, p.OnConfigurationChange())
+	cfg = p.getConfiguration()
+	assert.Equal(t, "exe", cfg.BlockedExtensions)
+	assert.Equal(t, "pdf", cfg.AllowedExtensions)
 	api.AssertNotCalled(t, "LogWarn", mock.Anything)
 	api.AssertExpectations(t)
 }

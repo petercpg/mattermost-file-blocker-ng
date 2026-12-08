@@ -100,8 +100,8 @@ Install and enable the plugin. Then open **System Console > Plugins > File Block
 | :--- | :--- | :--- | :--- |
 | Enable File Blocker | `EnableBlocker` | `true` | Start or stop the plugin checks |
 | Filtering Mode | `FilterMode` | `blacklist` | `blacklist` or `whitelist` |
-| Blocked File Extensions | `BlockedExtensions` | `exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg` | Extensions to block in blacklist mode |
-| Allowed File Extensions | `AllowedExtensions` | `pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip` | Extensions to allow in whitelist mode |
+| Blocked File Extensions | `BlockedExtensions` | `exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg` | Extensions to block in blacklist mode. An empty list uses the built-in default. |
+| Allowed File Extensions | `AllowedExtensions` | `pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip` | Extensions to allow in whitelist mode. An empty list uses the built-in default. |
 | Per-Channel Extension Rules | `ChannelRules` | `""` | Channel rules in JSON format |
 | Smart Format Checking | `EnableDeepInspection` | `false` | Read file content for format checks |
 | Block executable content | `BlockExecutables` | `true` | Block PE, ELF, Mach-O, LNK content |
