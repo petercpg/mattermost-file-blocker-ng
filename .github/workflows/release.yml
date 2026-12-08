@@ -20,6 +20,18 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Set plugin version from tag
+        # The tag is the single source of truth for the release
+        # version. The bundle must carry the tag version, and nobody
+        # has to remember to bump plugin.json before tagging. This
+        # only edits the working copy in the runner; nothing is
+        # committed back, so no [skip ci] dance is needed. make dist
+        # regenerates manifest.go from plugin.json afterwards.
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          jq --arg v "$version" '.version = $v' plugin.json > plugin.json.tmp && mv plugin.json.tmp plugin.json
+          grep '"version"' plugin.json
+
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
