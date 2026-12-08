@@ -57,12 +57,12 @@ func (c *Configuration) Clone() *Configuration {
 }
 
 // defaultBlockedExtensions and defaultAllowedExtensions are the
-// built-in extension lists. They apply whenever the stored setting is
-// empty: the server only merges manifest defaults from the top-level
-// settings list, never from sections, so an unset or never-saved list
-// reaches the plugin as "". An empty list therefore means "not
-// configured", never "block nothing" or "allow nothing" — otherwise a
-// missing save silently turns the extension check off.
+// recommended extension lists. They are the fallback when no
+// configuration has been loaded yet, and the list the help text offers
+// for the admin to copy and paste. An empty stored list stays empty:
+// the server only merges manifest defaults from the top-level settings
+// list, never from sections, so an unset list reaches the plugin as
+// "", and an empty list is a deliberate choice, not a missing default.
 const defaultBlockedExtensions = "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg"
 const defaultAllowedExtensions = "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip"
 
@@ -111,26 +111,22 @@ func (p *Plugin) OnConfigurationChange() error {
 		return errors.Wrap(err, "failed to load plugin configuration")
 	}
 
-	// The server never applies manifest defaults for settings that live
-	// in sections, so an unset or never-saved list arrives as "". Fill
-	// it from the built-in default, and say so in the log: an empty
-	// denylist would otherwise silently block nothing. FilterMode
-	// defaults to blacklist the same way (BuildCheckConfig already
-	// treats anything non-whitelist as blacklist).
-	if configuration.BlockedExtensions == "" {
-		configuration.BlockedExtensions = defaultBlockedExtensions
-		if p.API != nil {
-			p.API.LogWarn("BlockedExtensions is empty, using the built-in default denylist")
-		}
-	}
-	if configuration.AllowedExtensions == "" {
-		configuration.AllowedExtensions = defaultAllowedExtensions
-		if p.API != nil {
-			p.API.LogWarn("AllowedExtensions is empty, using the built-in default allowlist")
-		}
-	}
+	// FilterMode defaults to blacklist (BuildCheckConfig already
+	// treats anything non-whitelist as blacklist). An empty extension
+	// list stays empty: the recommended list is in the help text for
+	// the admin to copy and paste, and an empty list is a deliberate
+	// choice. The server never applies manifest defaults for settings
+	// that live in sections, so an unset list arrives as "".
 	if configuration.FilterMode == "" {
 		configuration.FilterMode = "blacklist"
+	}
+	// An empty denylist in blacklist mode blocks nothing by name.
+	// That is a legitimate choice, but say so in the log: it must
+	// never be a silent surprise again.
+	if !strings.EqualFold(configuration.FilterMode, string(filter.ModeWhitelist)) && configuration.BlockedExtensions == "" {
+		if p.API != nil {
+			p.API.LogWarn("BlockedExtensions is empty, no extensions will be blocked by name")
+		}
 	}
 
 	// Validate the per-channel rules now, so a bad setting is reported once
