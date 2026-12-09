@@ -5,7 +5,7 @@ go 1.26.10
 require (
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/mattermost/mattermost/server/public v0.6.1
-	github.com/minio/minio-go/v7 v7.3.0
+	github.com/minio/minio-go/v7 v7.4.1
 	github.com/pkg/errors v0.9.1
 	github.com/stretchr/testify v1.12.1
 )
