@@ -56,6 +56,16 @@ func (c *Configuration) Clone() *Configuration {
 	return &clone
 }
 
+// defaultBlockedExtensions and defaultAllowedExtensions are the
+// recommended extension lists. They are the fallback when no
+// configuration has been loaded yet, and the list the help text offers
+// for the admin to copy and paste. An empty stored list stays empty:
+// the server only merges manifest defaults from the top-level settings
+// list, never from sections, so an unset list reaches the plugin as
+// "", and an empty list is a deliberate choice, not a missing default.
+const defaultBlockedExtensions = "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg"
+const defaultAllowedExtensions = "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip"
+
 // getConfiguration returns the current plugin configuration in a thread-safe manner.
 func (p *Plugin) getConfiguration() *Configuration {
 	p.configurationLock.RLock()
@@ -74,8 +84,8 @@ func (p *Plugin) getConfiguration() *Configuration {
 			InspectZipArchives:     true,
 			BlockEncryptedArchives: false,
 			MaxZipEntries:          1000,
-			BlockedExtensions:      "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg",
-			AllowedExtensions:      "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip",
+			BlockedExtensions:      defaultBlockedExtensions,
+			AllowedExtensions:      defaultAllowedExtensions,
 			AllowSystemAdmins:      true,
 			CustomRejectMessage:    "",
 		}
@@ -99,6 +109,24 @@ func (p *Plugin) OnConfigurationChange() error {
 	// Load the public configuration fields from the Mattermost server.
 	if err := p.API.LoadPluginConfiguration(configuration); err != nil {
 		return errors.Wrap(err, "failed to load plugin configuration")
+	}
+
+	// FilterMode defaults to blacklist (BuildCheckConfig already
+	// treats anything non-whitelist as blacklist). An empty extension
+	// list stays empty: the recommended list is in the help text for
+	// the admin to copy and paste, and an empty list is a deliberate
+	// choice. The server never applies manifest defaults for settings
+	// that live in sections, so an unset list arrives as "".
+	if configuration.FilterMode == "" {
+		configuration.FilterMode = "blacklist"
+	}
+	// An empty denylist in blacklist mode blocks nothing by name.
+	// That is a legitimate choice, but say so in the log: it must
+	// never be a silent surprise again.
+	if !strings.EqualFold(configuration.FilterMode, string(filter.ModeWhitelist)) && configuration.BlockedExtensions == "" {
+		if p.API != nil {
+			p.API.LogWarn("BlockedExtensions is empty, no extensions will be blocked by name")
+		}
 	}
 
 	// Validate the per-channel rules now, so a bad setting is reported once

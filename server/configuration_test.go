@@ -265,13 +265,85 @@ func TestOnConfigurationChange_ChannelRulesWarnings(t *testing.T) {
 	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
 		cfg := args.Get(0).(*Configuration)
 		*cfg = Configuration{
-			EnableBlocker: true,
-			ChannelRules:  `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`,
+			EnableBlocker:     true,
+			FilterMode:        "blacklist",
+			BlockedExtensions: "exe",
+			AllowedExtensions: "pdf",
+			ChannelRules:      `{"chan1": {"mode": "whitelist", "extensions": ["pdf"]}}`,
 		}
 	}).Return(nil)
 	p = &Plugin{}
 	p.API = api
 	require.NoError(t, p.OnConfigurationChange())
+	api.AssertNotCalled(t, "LogWarn", mock.Anything)
+	api.AssertExpectations(t)
+}
+
+func TestOnConfigurationChange_EmptyExtensionListsStayEmpty(t *testing.T) {
+	// An empty list stays empty: the recommended list is in the help
+	// text for the admin to copy and paste, and an empty list is a
+	// deliberate choice. The server never applies manifest defaults
+	// for settings that live in sections, so an unset list arrives
+	// as "". An empty denylist in blacklist mode blocks nothing by
+	// name, so it is logged as a warning; an empty denylist in
+	// whitelist mode is irrelevant and an empty allowlist is
+	// fail-closed, so neither logs.
+	api := &plugintest.API{}
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		cfg := args.Get(0).(*Configuration)
+		*cfg = Configuration{
+			EnableBlocker: true,
+			FilterMode:    "",
+		}
+	}).Return(nil)
+	api.On("LogWarn", mock.Anything).Return()
+	p := &Plugin{}
+	p.API = api
+	require.NoError(t, p.OnConfigurationChange())
+	cfg := p.getConfiguration()
+	assert.Equal(t, "blacklist", cfg.FilterMode)
+	assert.Empty(t, cfg.BlockedExtensions)
+	assert.Empty(t, cfg.AllowedExtensions)
+	assert.Empty(t, p.BuildCheckConfig().BlockedExtensions)
+	api.AssertCalled(t, "LogWarn", mock.Anything)
+	api.AssertExpectations(t)
+
+	// A saved list is respected and logs nothing.
+	api = &plugintest.API{}
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		cfg := args.Get(0).(*Configuration)
+		*cfg = Configuration{
+			EnableBlocker:     true,
+			FilterMode:        "blacklist",
+			BlockedExtensions: "exe",
+			AllowedExtensions: "pdf",
+		}
+	}).Return(nil)
+	p = &Plugin{}
+	p.API = api
+	require.NoError(t, p.OnConfigurationChange())
+	cfg = p.getConfiguration()
+	assert.Equal(t, "exe", cfg.BlockedExtensions)
+	assert.Equal(t, "pdf", cfg.AllowedExtensions)
+	api.AssertNotCalled(t, "LogWarn", mock.Anything)
+	api.AssertExpectations(t)
+
+	// Empty lists in whitelist mode stay empty and log nothing.
+	api = &plugintest.API{}
+	api.On("LoadPluginConfiguration", mock.Anything).Run(func(args mock.Arguments) {
+		cfg := args.Get(0).(*Configuration)
+		*cfg = Configuration{
+			EnableBlocker: true,
+			FilterMode:    "whitelist",
+		}
+	}).Return(nil)
+	p = &Plugin{}
+	p.API = api
+	require.NoError(t, p.OnConfigurationChange())
+	cfg = p.getConfiguration()
+	assert.Equal(t, "whitelist", cfg.FilterMode)
+	assert.Empty(t, cfg.BlockedExtensions)
+	assert.Empty(t, cfg.AllowedExtensions)
 	api.AssertNotCalled(t, "LogWarn", mock.Anything)
 	api.AssertExpectations(t)
 }
