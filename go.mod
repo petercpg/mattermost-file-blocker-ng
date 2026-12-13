@@ -1,6 +1,6 @@
 module github.com/mattermost/mattermost-file-blocker-ng
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0
