@@ -17,20 +17,20 @@
     }
   },
   "settings_schema": {
-    "header": "Configure file extension rules and smart format checks to prevent unauthorized or malicious file uploads.",
+    "header": "Configure file extension rules and smart format checks to prevent unauthorized or malicious file uploads.\n\n設定檔案副檔名規則與智慧格式檢查，防止未授權或惡意檔案上傳。",
     "footer": "",
     "settings": [],
     "sections": [
       {
         "key": "general",
-        "title": "General",
-        "subtitle": "Turn the plugin on or off.",
+        "title": "General（一般）",
+        "subtitle": "Turn the plugin on or off.（開啟或關閉外掛。）",
         "settings": [
           {
             "key": "EnableBlocker",
-            "display_name": "Enable File Blocker:",
+            "display_name": "Enable File Blocker（啟用檔案封鎖）:",
             "type": "bool",
-            "help_text": "When enabled, the plugin intercepts file uploads and applies filtering rules.",
+            "help_text": "When enabled, the plugin intercepts file uploads and applies filtering rules.\n\n啟用後，外掛會攔截檔案上傳並套用過濾規則。",
             "placeholder": "",
             "default": true
           }
@@ -38,46 +38,46 @@
       },
       {
         "key": "extension_filtering",
-        "title": "Extension filtering",
-        "subtitle": "Decide which file extensions are allowed. Channel rules replace these settings for one channel.",
+        "title": "Extension filtering（副檔名過濾）",
+        "subtitle": "Decide which file extensions are allowed. Channel rules replace these settings for one channel.（決定允許哪些副檔名。頻道規則會取代單一頻道的這些設定。）",
         "settings": [
           {
             "key": "FilterMode",
-            "display_name": "Filtering Mode:",
+            "display_name": "Filtering Mode（過濾模式）:",
             "type": "dropdown",
-            "help_text": "Choose whether to block specified extensions (Blacklist / Deny List) or only allow specified extensions (Whitelist / Allow List).",
+            "help_text": "Choose whether to block specified extensions (Blacklist / Deny List) or only allow specified extensions (Whitelist / Allow List).\n\n選擇封鎖指定的副檔名（黑名單／拒絕清單），或只允許指定的副檔名（白名單／允許清單）。",
             "placeholder": "",
             "default": "blacklist",
             "options": [
               {
-                "display_name": "Blacklist (Deny specified extensions)",
+                "display_name": "Blacklist (Deny specified extensions)（黑名單：封鎖指定的副檔名）",
                 "value": "blacklist"
               },
               {
-                "display_name": "Whitelist (Allow ONLY specified extensions)",
+                "display_name": "Whitelist (Allow ONLY specified extensions)（白名單：只允許指定的副檔名）",
                 "value": "whitelist"
               }
             ]
           },
           {
             "key": "BlockedExtensions",
-            "display_name": "Blocked File Extensions (Blacklist Mode):",
+            "display_name": "Blocked File Extensions (Blacklist Mode)（封鎖的副檔名，黑名單模式）:",
             "type": "text",
-            "help_text": "Comma-separated list of file extensions to block (case-insensitive, e.g. exe, bat, cmd, sh, ps1, dll, lnk). Double extensions (e.g. .pdf.exe) are automatically inspected. Leave empty to block nothing by name. To use the recommended list, copy and paste: exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg.",
+            "help_text": "Comma-separated list of file extensions to block (case-insensitive, e.g. exe, bat, cmd, sh, ps1, dll, lnk). Double extensions (e.g. .pdf.exe) are automatically inspected. Leave empty to block nothing by name. To use the recommended list, copy and paste: exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg.\n\n要封鎖的副檔名清單，以逗號分隔（不分大小寫，例如 exe, bat, cmd, sh, ps1, dll, lnk）。雙重副檔名（例如 .pdf.exe）會自動檢查。留空表示不以檔名封鎖任何檔案。要使用建議清單，複製貼上：exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg。",
             "placeholder": "exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm"
           },
           {
             "key": "AllowedExtensions",
-            "display_name": "Allowed File Extensions (Whitelist Mode):",
+            "display_name": "Allowed File Extensions (Whitelist Mode)（允許的副檔名，白名單模式）:",
             "type": "text",
-            "help_text": "Comma-separated list of permitted extensions when Whitelist Mode is selected (e.g. pdf, doc, docx, xls, png, jpg). Any extension not listed will be rejected. Leave empty to allow nothing by name (whitelist mode with an empty list blocks everything). To use the recommended list, copy and paste: pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip.",
+            "help_text": "Comma-separated list of permitted extensions when Whitelist Mode is selected (e.g. pdf, doc, docx, xls, png, jpg). Any extension not listed will be rejected. Leave empty to allow nothing by name (whitelist mode with an empty list blocks everything). To use the recommended list, copy and paste: pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip.\n\n選擇白名單模式時允許的副檔名清單，以逗號分隔（例如 pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg）。未列出的副檔名一律拒絕。留空表示不以檔名允許任何檔案（白名單模式清單為空時，全部封鎖）。要使用建議清單，複製貼上：pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip。",
             "placeholder": "pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip"
           },
           {
             "key": "ChannelRules",
-            "display_name": "Per-Channel Extension Rules:",
+            "display_name": "Per-Channel Extension Rules（各頻道副檔名規則）:",
             "type": "longtext",
-            "help_text": "JSON object mapping a channel ID to that channel's own extension rule, e.g. {\"<channel-id>\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}. A channel rule replaces the global mode and extension list for that channel entirely; it does not inherit the global list. Channels not listed keep using the global rules. Find a channel's ID with /fileblocker status inside that channel. A broken entry is ignored and that channel falls back to the global rules; if the whole JSON is broken, all channel rules are ignored. Problems are logged as warnings.",
+            "help_text": "JSON object mapping a channel ID to that channel's own extension rule, e.g. {\"<channel-id>\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}. A channel rule replaces the global mode and extension list for that channel entirely; it does not inherit the global list. Channels not listed keep using the global rules. Find a channel's ID with /fileblocker status inside that channel. A broken entry is ignored and that channel falls back to the global rules; if the whole JSON is broken, all channel rules are ignored. Problems are logged as warnings.\n\nJSON 物件，把頻道 ID 對應到該頻道自己的副檔名規則，例如 {\"<channel-id>\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}。頻道規則會完全取代該頻道的全域模式與副檔名清單，不繼承全域清單。未列出的頻道繼續使用全域規則。在該頻道內用 /fileblocker status 查頻道 ID。損壞的項目會被忽略，該頻道改用全域規則；整個 JSON 損壞時，所有頻道規則都會被忽略。問題會以警告記錄在 log。",
             "placeholder": "{\"channel-id\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}",
             "default": ""
           }
@@ -85,54 +85,54 @@
       },
       {
         "key": "format_checks",
-        "title": "Smart format checks",
-        "subtitle": "Read file contents to catch disguised files. Each checkbox controls one format.",
+        "title": "Smart format checks（智慧格式檢查）",
+        "subtitle": "Read file contents to catch disguised files. Each checkbox controls one format.（讀取檔案內容，攔截偽裝檔案。每個核取方塊控制一種格式。）",
         "settings": [
           {
             "key": "EnableDeepInspection",
-            "display_name": "Smart Format Checking (inspect file contents):",
+            "display_name": "Smart Format Checking (inspect file contents)（智慧格式檢查，檢查檔案內容）:",
             "type": "bool",
-            "help_text": "Read file contents to detect disguised executables, scripts, macros, HTML phishing pages and non-ZIP archives even when renamed to .txt or .pdf. Traffic cost: on the web/desktop upload path only the first 1 MB is read (scripts and HTML only the first 512 bytes); on the resumable-upload (session) path the whole file is fetched from storage, up to the server's MaxFileSize (default 50 MB). Off by default: with only extension matching enabled, uploads are not read at all.",
+            "help_text": "Read file contents to detect disguised executables, scripts, macros, HTML phishing pages and non-ZIP archives even when renamed to .txt or .pdf. Traffic cost: on the web/desktop upload path only the first 1 MB is read (scripts and HTML only the first 512 bytes); on the resumable-upload (session) path the whole file is fetched from storage, up to the server's MaxFileSize (default 50 MB). Off by default: with only extension matching enabled, uploads are not read at all.\n\n讀取檔案內容，偵測偽裝的可執行檔、指令碼、巨集、HTML 釣魚頁面與非 ZIP 壓縮檔，即使改名為 .txt 或 .pdf 也一樣。流量成本：web／桌面上傳路徑只讀前 1 MB（指令碼與 HTML 只讀前 512 bytes）；可續傳上傳（session）路徑會從儲存空間抓取整個檔案，上限為伺服器的 MaxFileSize（預設 50 MB）。預設關閉：只啟用副檔名比對時，完全不讀取上傳檔案。",
             "placeholder": "",
             "default": false
           },
           {
             "key": "BlockExecutables",
-            "display_name": "Block executable content:",
+            "display_name": "Block executable content（封鎖可執行檔內容）:",
             "type": "bool",
-            "help_text": "Block files whose content is an executable (Windows PE, Linux ELF, macOS Mach-O, Windows shortcut), even when renamed. Applies only when smart format checking is enabled. Unchecked, executable content is not blocked, disguised or not.",
+            "help_text": "Block files whose content is an executable (Windows PE, Linux ELF, macOS Mach-O, Windows shortcut), even when renamed. Applies only when smart format checking is enabled. Unchecked, executable content is not blocked, disguised or not.\n\n封鎖內容為可執行檔的檔案（Windows PE、Linux ELF、macOS Mach-O、Windows 捷徑），即使改名也一樣。僅在啟用智慧格式檢查時生效。取消勾選時，可執行檔內容不封鎖，不論是否偽裝。",
             "placeholder": "",
             "default": true
           },
           {
             "key": "BlockScripts",
-            "display_name": "Block script content:",
+            "display_name": "Block script content（封鎖指令碼內容）:",
             "type": "bool",
-            "help_text": "Block files whose first 512 bytes contain a script shebang or ClickFix command keywords (powershell, cmd.exe, certutil, mshta, ...). Only the first 512 bytes are scanned; anything past that is the user's responsibility. Applies only when smart format checking is enabled.",
+            "help_text": "Block files whose first 512 bytes contain a script shebang or ClickFix command keywords (powershell, cmd.exe, certutil, mshta, ...). Only the first 512 bytes are scanned; anything past that is the user's responsibility. Applies only when smart format checking is enabled.\n\n封鎖前 512 bytes 含有指令碼 shebang 或 ClickFix 指令關鍵字（powershell、cmd.exe、certutil、mshta 等）的檔案。只掃描前 512 bytes，之後的內容由使用者自行負責。僅在啟用智慧格式檢查時生效。",
             "placeholder": "",
             "default": true
           },
           {
             "key": "BlockOfficeMacros",
-            "display_name": "Block macro content:",
+            "display_name": "Block macro content（封鎖巨集內容）:",
             "type": "bool",
-            "help_text": "Block macro content: macro-enabled formats (.docm, .dotm, .xlsm, .xlsb, .xltm, .xlam, .pptm, .potm, .ppam, .vsdm, .vssm, .vstm) are blocked by extension. OOXML files with a vbaProject.bin entry, legacy OLE files with a _VBA_PROJECT stream, and ODF entries under Basic/ or Scripts/ are also blocked.",
+            "help_text": "Block macro content: macro-enabled formats (.docm, .dotm, .xlsm, .xlsb, .xltm, .xlam, .pptm, .potm, .ppam, .vsdm, .vssm, .vstm) are blocked by extension. OOXML files with a vbaProject.bin entry, legacy OLE files with a _VBA_PROJECT stream, and ODF entries under Basic/ or Scripts/ are also blocked.\n\n封鎖巨集內容：巨集格式（.docm、.dotm、.xlsm、.xlsb、.xltm、.xlam、.pptm、.potm、.ppam、.vsdm、.vssm、.vstm）以副檔名封鎖。含 vbaProject.bin 項目的 OOXML 檔案、含 _VBA_PROJECT stream 的舊版 OLE 檔案，以及 Basic/ 或 Scripts/ 之下的 ODF 項目，也會封鎖。",
             "placeholder": "",
             "default": true
           },
           {
             "key": "BlockHTML",
-            "display_name": "Block HTML content:",
+            "display_name": "Block HTML content（封鎖 HTML 內容）:",
             "type": "bool",
-            "help_text": "Block files whose first 512 bytes look like an HTML page (<html>, <!DOCTYPE html> or <script>), even when renamed to .txt. Catches HTML phishing pages. Applies only when smart format checking is enabled.",
+            "help_text": "Block files whose first 512 bytes look like an HTML page (<html>, <!DOCTYPE html> or <script>), even when renamed to .txt. Catches HTML phishing pages. Applies only when smart format checking is enabled.\n\n封鎖前 512 bytes 看起來像 HTML 頁面（<html>、<!DOCTYPE html> 或 <script>）的檔案，即使改名為 .txt 也一樣。攔截 HTML 釣魚頁面。僅在啟用智慧格式檢查時生效。",
             "placeholder": "",
             "default": true
           },
           {
             "key": "BlockArchives",
-            "display_name": "Block non-ZIP archive content:",
+            "display_name": "Block non-ZIP archive content（封鎖非 ZIP 壓縮檔內容）:",
             "type": "bool",
-            "help_text": "Block non-ZIP archives (RAR, 7z, CAB) by their magic bytes. They are blocked, not decompressed. ZIP files are not affected; use 'Inspect Inside ZIP Archives' for those. Applies only when smart format checking is enabled.",
+            "help_text": "Block non-ZIP archives (RAR, 7z, CAB) by their magic bytes. They are blocked, not decompressed. ZIP files are not affected; use 'Inspect Inside ZIP Archives' for those. Applies only when smart format checking is enabled.\n\n以 magic bytes 封鎖非 ZIP 壓縮檔（RAR、7z、CAB）。只封鎖，不解壓。ZIP 檔案不受影響；ZIP 請用「檢查 ZIP 壓縮檔內容」。僅在啟用智慧格式檢查時生效。",
             "placeholder": "",
             "default": true
           }
@@ -140,30 +140,30 @@
       },
       {
         "key": "archive_inspection",
-        "title": "Archive inspection",
-        "subtitle": "Rules for ZIP files and encrypted archives.",
+        "title": "Archive inspection（壓縮檔檢查）",
+        "subtitle": "Rules for ZIP files and encrypted archives.（ZIP 檔案與加密壓縮檔的規則。）",
         "settings": [
           {
             "key": "InspectZipArchives",
-            "display_name": "Inspect Inside ZIP Archives:",
+            "display_name": "Inspect Inside ZIP Archives（檢查 ZIP 壓縮檔內容）:",
             "type": "bool",
-            "help_text": "When enabled, ZIP uploads are inspected: entry names, entry contents (per the format checks above), and a zip-bomb check (declared total uncompressed size over 1 GB, or whole-archive compression ratio over 100:1). Decompression work is budgeted at the server's MaxFileSize; an archive that exceeds the budget is rejected. No separate size cap: the archive size limit is the server's MaxFileSize.",
+            "help_text": "When enabled, ZIP uploads are inspected: entry names, entry contents (per the format checks above), and a zip-bomb check (declared total uncompressed size over 1 GB, or whole-archive compression ratio over 100:1). Decompression work is budgeted at the server's MaxFileSize; an archive that exceeds the budget is rejected. No separate size cap: the archive size limit is the server's MaxFileSize.\n\n啟用後檢查 ZIP 上傳：項目名稱、項目內容（依上方格式檢查），以及 zip bomb 檢查（宣告的解壓總大小超過 1 GB，或整體壓縮比超過 100:1）。解壓工作量以伺服器的 MaxFileSize 為預算；超過預算的壓縮檔會被拒絕。沒有另外的大小上限：壓縮檔大小上限就是伺服器的 MaxFileSize。",
             "placeholder": "",
             "default": true
           },
           {
             "key": "BlockEncryptedArchives",
-            "display_name": "Block Encrypted Archives:",
+            "display_name": "Block Encrypted Archives（封鎖加密壓縮檔）:",
             "type": "bool",
-            "help_text": "When enabled, archives that contain encrypted content are blocked: ZIP entries with the encryption flag set, RAR files with encrypted entries or encrypted headers, and 7z archives whose header uses AES encryption. Encrypted content cannot be inspected, so any single encrypted entry blocks the whole archive. The extension check runs first as usual. CAB files have no encryption mechanism and are not affected.",
+            "help_text": "When enabled, archives that contain encrypted content are blocked: ZIP entries with the encryption flag set, RAR files with encrypted entries or encrypted headers, and 7z archives whose header uses AES encryption. Encrypted content cannot be inspected, so any single encrypted entry blocks the whole archive. The extension check runs first as usual. CAB files have no encryption mechanism and are not affected.\n\n啟用後，封鎖含加密內容的壓縮檔：設定加密旗標的 ZIP 項目、含加密項目或加密標頭的 RAR 檔案，以及標頭使用 AES 加密的 7z 壓縮檔。加密內容無法檢查，所以任一加密項目就封鎖整個壓縮檔。副檔名檢查照常先執行。CAB 檔案沒有加密機制，不受影響。",
             "placeholder": "",
             "default": false
           },
           {
             "key": "MaxZipEntries",
-            "display_name": "Maximum ZIP Entries:",
+            "display_name": "Maximum ZIP Entries（ZIP 項目數上限）:",
             "type": "number",
-            "help_text": "Maximum number of entries a ZIP archive may declare, checked per archive (nested archives are checked per level). An archive over this limit is rejected before its entries are read. 0 means unlimited. Default 1000.",
+            "help_text": "Maximum number of entries a ZIP archive may declare, checked per archive (nested archives are checked per level). An archive over this limit is rejected before its entries are read. 0 means unlimited. Default 1000.\n\nZIP 壓縮檔可宣告的項目數上限，逐個壓縮檔檢查（巢狀壓縮檔逐層檢查）。超過上限的壓縮檔在讀取項目之前就被拒絕。0 表示無上限。預設 1000。",
             "placeholder": "",
             "default": 1000
           }
@@ -171,22 +171,22 @@
       },
       {
         "key": "exemptions",
-        "title": "Exemptions",
-        "subtitle": "Who and which channels skip all checks.",
+        "title": "Exemptions（豁免）",
+        "subtitle": "Who and which channels skip all checks.（哪些人與哪些頻道略過所有檢查。）",
         "settings": [
           {
             "key": "AllowSystemAdmins",
-            "display_name": "Exempt System Administrators:",
+            "display_name": "Exempt System Administrators（豁免系統管理員）:",
             "type": "bool",
-            "help_text": "Allow system administrators to bypass file upload restrictions.",
+            "help_text": "Allow system administrators to bypass file upload restrictions.\n\n允許系統管理員略過檔案上傳限制。",
             "placeholder": "",
             "default": true
           },
           {
             "key": "ExemptChannelIDs",
-            "display_name": "Exempt Channel IDs:",
+            "display_name": "Exempt Channel IDs（豁免頻道 ID）:",
             "type": "text",
-            "help_text": "Comma-separated list of Mattermost Channel IDs where file blocking rules will NOT be enforced (e.g. dedicated IT admin or testing channels).",
+            "help_text": "Comma-separated list of Mattermost Channel IDs where file blocking rules will NOT be enforced (e.g. dedicated IT admin or testing channels).\n\n不執行檔案封鎖規則的 Mattermost 頻道 ID 清單，以逗號分隔（例如專用 IT 管理或測試頻道）。",
             "placeholder": "channel_id_1, channel_id_2",
             "default": ""
           }
@@ -194,15 +194,15 @@
       },
       {
         "key": "messages",
-        "title": "Messages",
-        "subtitle": "What uploaders see when a file is blocked.",
+        "title": "Messages（訊息）",
+        "subtitle": "What uploaders see when a file is blocked.（檔案被封鎖時，上傳者看到的訊息。）",
         "settings": [
           {
             "key": "CustomRejectMessage",
-            "display_name": "Custom Rejection Message:",
+            "display_name": "Custom Rejection Message（自訂拒絕訊息）:",
             "type": "longtext",
-            "help_text": "Optional custom message presented to users when a file upload is blocked. Leave empty to automatically use the user's localized language message (Traditional Chinese / English). Supported placeholders: {{filename}}, {{extension}}, {{reason}}. Zip-bomb rejections always use their own message instead of this template.",
-            "placeholder": "Leave empty to use automatic localized message, or enter custom policy text...",
+            "help_text": "Optional custom message presented to users when a file upload is blocked. Leave empty to automatically use the user's localized language message (Traditional Chinese / English). Supported placeholders: {{filename}}, {{extension}}, {{reason}}. Zip-bomb rejections always use their own message instead of this template.\n\n選填。檔案上傳被封鎖時顯示給使用者的自訂訊息。留空自動使用使用者在地化語言的訊息（繁體中文／英文）。支援的 placeholder：{{filename}}、{{extension}}、{{reason}}。Zip bomb 拒絕一律使用專屬訊息，不用這個範本。",
+            "placeholder": "Leave empty to use automatic localized message, or enter custom policy text...（留空使用自動在地化訊息，或輸入自訂政策文字…）",
             "default": ""
           }
         ]
