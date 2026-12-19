@@ -26,6 +26,10 @@ default: help
 # Verify environment, and define PLUGIN_ID, PLUGIN_VERSION, HAS_SERVER and HAS_WEBAPP as needed.
 include build/setup.mk
 
+# PLUGIN_VERSION comes from plugin.json, which permanently carries the
+# 0.0.0-dev placeholder: release versions come from the git tag and are
+# stamped into the bundle by the release workflow. Do not bump
+# plugin.json for a release.
 BUNDLE_NAME ?= $(PLUGIN_ID)-$(PLUGIN_VERSION).tar.gz
 
 # Include custom makefile, if present
