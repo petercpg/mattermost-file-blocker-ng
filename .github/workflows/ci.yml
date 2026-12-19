@@ -15,7 +15,7 @@ permissions:
 jobs:
   lint:
     name: Lint & Style Check
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,9 +31,12 @@ jobs:
       - name: Check style, manifest & lint
         run: make check-style
 
+      - name: Check settings translation overlays
+        run: make check-i18n
+
   test:
     name: Unit Tests & Coverage
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,7 +62,7 @@ jobs:
 
   build-check:
     name: Build & Package Bundle
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,8 +75,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build plugin bundle
-        run: make dist
+      # Builds the English bundle plus one bundle per locale overlay
+      # in build/i18n/settings-*.json; locales are discovered, not
+      # listed here.
+      - name: Build plugin bundles (all locales)
+        run: make dist-all
 
       - name: Upload Plugin Bundle Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
