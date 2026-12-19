@@ -137,11 +137,18 @@ def main(argv=None):
                         help="validate the overlay only, write nothing")
     parser.add_argument("--output",
                         help="write the localized manifest to this path")
+    parser.add_argument("--platform",
+                        help="keep only this platform's server executable "
+                             "(e.g. linux-amd64) for a single-platform bundle")
     args = parser.parse_args(argv)
 
     manifest = load(args.manifest)
-    overlay = load(args.overlay)
-    problems = validate(manifest, overlay)
+    if args.overlay == "none":
+        overlay = None
+        problems = []
+    else:
+        overlay = load(args.overlay)
+        problems = validate(manifest, overlay)
     if problems:
         for problem in problems:
             print(f"localize_manifest: {problem}", file=sys.stderr)
@@ -151,7 +158,15 @@ def main(argv=None):
         return 0
     if not args.output:
         parser.error("either --check or --output is required")
-    localized = apply_overlay(manifest, overlay)
+    localized = apply_overlay(manifest, overlay) if overlay else manifest
+    if args.platform:
+        executables = localized.get("server", {}).get("executables", {})
+        if args.platform not in executables:
+            print(f"localize_manifest: unknown platform {args.platform}",
+                  file=sys.stderr)
+            return 1
+        localized["server"]["executables"] = {
+            args.platform: executables[args.platform]}
     with open(args.output, "w", encoding="utf-8") as f:
         json.dump(localized, f, ensure_ascii=False, indent=2)
         f.write("\n")

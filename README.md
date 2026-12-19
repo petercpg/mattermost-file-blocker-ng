@@ -128,6 +128,8 @@ Install and enable the plugin. Then open **System Console > Plugins > File Block
 
 Run `make test` to run all unit tests. Run `make server` to build the server binary for Linux, macOS, and Windows. Run `make dist` to build the install package. The package appears in `dist/` as `mattermost-file-blocker-ng-X.Y.Z.tar.gz`. Run `make clean` to remove build output.
 
+Release bundles are split per platform and language (`make dist-all`): a universal bundle carries five server binaries and can exceed reverse-proxy upload limits (HTTP 413) in front of the Mattermost server. Download the bundle matching your server platform and preferred settings language, for example `mattermost-file-blocker-ng-X.Y.Z-zh-TW-linux-amd64.tar.gz`. `make dist` still builds the universal bundle for local use.
+
 The `version` in `plugin.json` is a permanent `0.0.0-dev` placeholder, not the release version. Releases are versioned by git tag: the release workflow stamps the tag version into the bundle at build time, so nobody has to bump `plugin.json` before tagging. Use `make patch`, `make minor` or `make major` to compute and push the next release tag. A locally built bundle therefore carries version `0.0.0-dev`; remove an installed release build before installing a local build over it.
 
 ## Install
