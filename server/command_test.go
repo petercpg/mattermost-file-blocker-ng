@@ -267,3 +267,39 @@ func TestExecuteCommand_TestChannelAndGlobal(t *testing.T) {
 	assert.Contains(t, resp.Text, "this channel's rule and the global rules")
 	assert.NotContains(t, resp.Text, "only the global rules")
 }
+
+func TestExecuteCommand_StatusWarnings(t *testing.T) {
+	p := adminPlugin(t)
+	c := &plugin.Context{}
+
+	// Healthy config: the warnings section is present and green.
+	resp, appErr := p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", Command: "/fileblocker status"})
+	assert.Nil(t, appErr)
+	assert.Contains(t, resp.Text, "Warnings")
+	assert.Contains(t, resp.Text, "None. Blocking is active")
+
+	// Denylist mode with an empty list blocks nothing by name: red flag.
+	p.setConfiguration(&Configuration{EnableBlocker: true, FilterMode: "blacklist"})
+	resp, _ = p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", Command: "/fileblocker status", ChannelId: "chan1"})
+	assert.Contains(t, resp.Text, "blocked-extensions list is empty")
+
+	// Disabled plus admin exemption plus an exempt channel: all three
+	// flags show, including that this channel is the exempt one.
+	p.setConfiguration(&Configuration{
+		EnableBlocker: false, FilterMode: "blacklist", BlockedExtensions: "exe",
+		AllowSystemAdmins: true, ExemptChannelIDs: "chan1, chan2",
+	})
+	resp, _ = p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", Command: "/fileblocker status", ChannelId: "chan1"})
+	assert.Contains(t, resp.Text, "Blocking is turned OFF")
+	assert.Contains(t, resp.Text, "System administrators are exempt")
+	assert.Contains(t, resp.Text, "2 channel(s) are exempt")
+	assert.Contains(t, resp.Text, "This channel is exempt")
+
+	// Deep inspection with every format check off inspects nothing.
+	p.setConfiguration(&Configuration{
+		EnableBlocker: true, FilterMode: "blacklist", BlockedExtensions: "exe",
+		EnableDeepInspection: true,
+	})
+	resp, _ = p.ExecuteCommand(c, &model.CommandArgs{UserId: "admin1", Command: "/fileblocker status"})
+	assert.Contains(t, resp.Text, "every format check is off")
+}

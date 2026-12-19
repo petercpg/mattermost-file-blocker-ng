@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"github.com/mattermost/mattermost-file-blocker-ng/server/filter"
@@ -70,7 +72,50 @@ type inspectionContent struct {
 // FileWillBeUploaded is called after a file is uploaded, but before it is committed to storage.
 // To reject the upload, return a non-empty string.
 // To allow the upload unchanged, return nil, "".
+//
+// A panic anywhere in the check (for example a crafted archive hitting a
+// parser bug) must never kill the plugin process: Mattermost restarts a
+// crashed plugin only a few times before deactivating it, after which
+// uploads pass unchecked. Recover here, log the stack, and reject this
+// one upload instead (fail closed).
 func (p *Plugin) FileWillBeUploaded(
+	c *plugin.Context,
+	info *model.FileInfo,
+	file io.Reader,
+	output io.Writer,
+) (result *model.FileInfo, rejection string) {
+	defer func() {
+		if r := recover(); r != nil {
+			if p.API != nil {
+				p.API.LogError("File Blocker NG recovered from a panic while checking an upload; the upload was rejected",
+					"panic", fmt.Sprintf("%v", r),
+					"stack", string(debug.Stack()),
+				)
+			}
+			result = nil
+			rejection = i18n.T(p.localeForInfo(info), "reason.internal_error")
+		}
+	}()
+	return p.fileWillBeUploaded(c, info, file, output)
+}
+
+// localeForInfo resolves the uploader's locale for an error message. It is
+// used on the panic path, so it must not panic itself: any failure falls
+// back to English.
+func (p *Plugin) localeForInfo(info *model.FileInfo) (locale string) {
+	locale = "en"
+	defer func() {
+		if recover() != nil {
+			locale = "en"
+		}
+	}()
+	if info != nil && info.CreatorId != "" {
+		locale = p.userLocale(info.CreatorId)
+	}
+	return locale
+}
+
+func (p *Plugin) fileWillBeUploaded(
 	c *plugin.Context,
 	info *model.FileInfo,
 	file io.Reader,
