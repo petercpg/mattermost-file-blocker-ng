@@ -1126,3 +1126,26 @@ func TestFileWillBeUploaded_ChannelRules(t *testing.T) {
 		api.AssertExpectations(t)
 	})
 }
+
+// panicReader simulates a parser bug triggered by a crafted file: reading
+// it panics instead of returning an error.
+type panicReader struct{}
+
+func (panicReader) Read([]byte) (int, error) { panic("crafted file") }
+
+func TestFileWillBeUploaded_PanicRecoveredFailClosed(t *testing.T) {
+	// A panic in the check must reject this upload, not kill the plugin
+	// process: a crashed plugin is deactivated after a few restarts and
+	// uploads then pass unchecked.
+	api := &plugintest.API{}
+	p := pluginWithConfig(t, api, fullCheckConfig(), 50<<20)
+	api.On("LogError", anyArgs(5)...).Return()
+
+	info := &model.FileInfo{
+		Id: "file1", Name: "report.pdf", Path: "20261129/report.pdf",
+		MimeType: "application/pdf", Size: 8, CreatorId: "user1", ChannelId: "chan1",
+	}
+	_, rejectMsg := p.FileWillBeUploaded(&plugin.Context{}, info, panicReader{}, nil)
+	assert.Contains(t, rejectMsg, "internal error")
+	api.AssertExpectations(t)
+}

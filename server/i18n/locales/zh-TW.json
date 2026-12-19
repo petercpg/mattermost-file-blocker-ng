@@ -67,5 +67,16 @@
   "reason.zip_inconsistent": "ZIP 壓縮檔的目錄與實際內容不符，無法驗證內容，基於安全考量拒絕上傳。",
   "reason.encrypted_archive": "這個壓縮檔含有加密內容，無法檢查，已被阻擋。",
   "reason.archive_too_large": "這個壓縮檔超過伺服器允許的最大檔案大小，無法驗證內容，基於安全考量拒絕上傳。",
-  "cmd.not_permitted": "⛔ 這個指令僅限系統管理員使用。"
+  "cmd.not_permitted": "⛔ 這個指令僅限系統管理員使用。",
+  "reason.internal_error": "檔案檢查時發生內部錯誤，基於安全考量拒絕上傳。請聯絡系統管理員。",
+  "cmd.error_internal": "⚠️ File Blocker NG 內部發生錯誤，已寫入紀錄；上傳封鎖仍在運作。",
+  "cmd.warn_title": "**⚠️ 警告**",
+  "cmd.warn_none": "- ✅ 無。封鎖依上方設定正常運作。",
+  "cmd.warn_disabled": "- 🔴 封鎖已關閉。不管下方清單怎麼設，所有上傳都會放行。",
+  "cmd.warn_empty_denylist": "- 🔴 封鎖副檔名清單是空的，不會依檔名封鎖任何檔案。請把設定說明裡的建議清單貼上，或改用允許清單模式。",
+  "cmd.warn_empty_allowlist": "- 🔴 允許副檔名清單是空的，所有上傳都會被依檔名封鎖。請加入使用者需要的副檔名。",
+  "cmd.warn_deep_no_formats": "- 🟠 深度檢查已開啟，但所有格式檢查都關閉，實際上不會檢查檔案內容。",
+  "cmd.warn_admin_exempt": "- 🟠 系統管理員豁免檢查。測試封鎖時請用一般使用者帳號上傳，不要用管理員帳號。",
+  "cmd.warn_exempt_channels": "- 🟠 有 {{count}} 個頻道豁免檢查，該頻道的上傳會跳過所有檢查。",
+  "cmd.warn_this_channel_exempt": "- 🟠 這個頻道豁免檢查，這裡的上傳會跳過所有檢查。"
 }
