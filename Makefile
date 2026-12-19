@@ -302,35 +302,50 @@ check-i18n:
 		python3 build/i18n/localize_manifest.py --overlay $$overlay --check || exit 1; \
 	done
 
-## Builds one bundle per settings-page language: English plus every
-## locale with an overlay in build/i18n/. The manifest has no locale
-## support for settings strings, so each language is generated from the
-## same codebase by localizing plugin.json in place for packaging, then
-## restoring it. All bundles share the plugin id and version; install
-## one, settings carry over if you switch.
+## Release bundles are split per platform: a universal bundle carries
+## five server binaries and can exceed reverse-proxy upload limits
+## (HTTP 413) in front of the Mattermost server. Each release bundle
+## carries one platform's binary and a manifest listing only that
+## platform. `make dist` still builds the universal bundle for local use.
+PLATFORMS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64
+OVERLAY_LOCALES := $(patsubst build/i18n/settings-%.json,%,$(SETTINGS_OVERLAYS))
+DIST_LOCALES ?= en $(OVERLAY_LOCALES)
+
+## Builds one bundle per settings-page language and platform: English
+## plus every locale with an overlay in build/i18n/. The manifest has no
+## locale support for settings strings, so each language is generated
+## from the same codebase; plugin.json in the repo is never modified.
+## All bundles share the plugin id and version; install the one matching
+## your server platform and language, settings carry over if you switch.
 .PHONY: dist-all
-dist-all: check-i18n
-	rm -rf dist-all-staging && mkdir -p dist-all-staging
-	$(MAKE) dist BUNDLE_NAME=$(PLUGIN_ID)-$(PLUGIN_VERSION)-en.tar.gz
-	mv dist/$(PLUGIN_ID)-$(PLUGIN_VERSION)-en.tar.gz dist-all-staging/
-	cp plugin.json plugin.json.en.bak
+dist-all: check-i18n apply server webapp
+	rm -rf dist dist-all-staging && mkdir -p dist dist-all-staging/$(PLUGIN_ID)
 	@status=0; \
-	for overlay in $(SETTINGS_OVERLAYS); do \
-		locale=$$(basename $$overlay .json | sed 's/^settings-//'); \
-		echo "Building $$locale bundle from $$overlay"; \
-		python3 build/i18n/localize_manifest.py --manifest plugin.json.en.bak --overlay $$overlay --output plugin.json || { status=1; break; }; \
-		$(MAKE) dist BUNDLE_NAME=$(PLUGIN_ID)-$(PLUGIN_VERSION)-$$locale.tar.gz || { status=1; break; }; \
-		mv dist/$(PLUGIN_ID)-$(PLUGIN_VERSION)-$$locale.tar.gz dist-all-staging/ || { status=1; break; }; \
+	for locale in $(DIST_LOCALES); do \
+		if [ "$$locale" = "en" ]; then overlay=none; else overlay=build/i18n/settings-$$locale.json; fi; \
+		for platform in $(PLATFORMS); do \
+			name=$(PLUGIN_ID)-$(PLUGIN_VERSION)-$$locale-$$platform.tar.gz; \
+			echo "Building $$name"; \
+			rm -rf dist-all-staging/$(PLUGIN_ID) && mkdir -p dist-all-staging/$(PLUGIN_ID)/server/dist; \
+			python3 build/i18n/localize_manifest.py --overlay $$overlay --platform $$platform --output dist-all-staging/$(PLUGIN_ID)/plugin.json || { status=1; break 2; }; \
+			if [ -d $(ASSETS_DIR) ]; then cp -r $(ASSETS_DIR) dist-all-staging/$(PLUGIN_ID)/; fi; \
+			if [ -d public ]; then cp -r public dist-all-staging/$(PLUGIN_ID)/; fi; \
+			if [ -d webapp/dist ]; then mkdir -p dist-all-staging/$(PLUGIN_ID)/webapp && cp -r webapp/dist dist-all-staging/$(PLUGIN_ID)/webapp/; fi; \
+			bin=server/dist/plugin-$$platform; \
+			if [ "$$platform" = "windows-amd64" ]; then bin=$$bin.exe; fi; \
+			cp $$bin dist-all-staging/$(PLUGIN_ID)/server/dist/ || { status=1; break 2; }; \
+			(cd dist-all-staging && tar -czf ../dist/$$name $(PLUGIN_ID)) || { status=1; break 2; }; \
+		done; \
 	done; \
-	mv plugin.json.en.bak plugin.json; \
-	./build/bin/manifest apply; \
-	if [ $$status -eq 0 ]; then \
-		mkdir -p dist && mv dist-all-staging/*.tar.gz dist/ && ls -l dist/; \
-	fi; \
 	rm -rf dist-all-staging; \
+	if [ $$status -eq 0 ]; then ls -l dist/; fi; \
 	exit $$status
 
-## Builds only the Traditional Chinese bundle.
+## Builds only the Traditional Chinese bundles (all platforms).
+.PHONY: dist-zh
+dist-zh:
+	$(MAKE) dist-all DIST_LOCALES=zh-TW
+
 .PHONY: dist-zh
 dist-zh: check-i18n
 	cp plugin.json plugin.json.en.bak
