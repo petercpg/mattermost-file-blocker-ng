@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"runtime/debug"
+	"strconv"
 	"strings"
 
 	"github.com/mattermost/mattermost-file-blocker-ng/server/filter"
@@ -27,7 +29,28 @@ func getCommand() *model.Command {
 // Admin-only: status dumps the security policy and test is a bypass oracle,
 // so neither is available to regular users. An unresolvable caller (no API,
 // GetUser error) is denied, not treated as an admin.
-func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
+func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (resp *model.CommandResponse, appErr *model.AppError) {
+	// Same reasoning as the upload hook: a panic here must not kill the
+	// plugin process and take the upload checks down with it.
+	defer func() {
+		if r := recover(); r != nil {
+			if p.API != nil {
+				p.API.LogError("File Blocker NG recovered from a panic while handling a command",
+					"panic", fmt.Sprintf("%v", r),
+					"stack", string(debug.Stack()),
+				)
+			}
+			resp = &model.CommandResponse{
+				ResponseType: model.CommandResponseTypeEphemeral,
+				Text:         i18n.T("en", "cmd.error_internal"),
+			}
+			appErr = nil
+		}
+	}()
+	return p.executeCommand(c, args)
+}
+
+func (p *Plugin) executeCommand(c *plugin.Context, args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
 	if args == nil {
 		return nil, nil
 	}
@@ -175,6 +198,7 @@ func (p *Plugin) handleCommandStatus(channelID, locale string) *model.CommandRes
 		lines = append(lines, i18n.T(locale, "cmd.label_channel_name", map[string]string{"value": ruleName}))
 	}
 	lines = append(lines, i18n.T(locale, "cmd.label_rule_source", map[string]string{"value": ruleSource}))
+	lines = append(lines, statusWarnings(config, cfg, channelID, len(p.GetExemptChannelIDs()), locale)...)
 
 	msg := strings.Join(lines, "\n") + "\n"
 
@@ -274,4 +298,45 @@ func (p *Plugin) handleCommandHelp(locale string) *model.CommandResponse {
 		ResponseType: model.CommandResponseTypeEphemeral,
 		Text:         help,
 	}
+}
+
+// statusWarnings lists configuration combinations under which blocking is
+// weaker than the settings above suggest, in plain language. The status
+// output is what a non-specialist admin actually reads; a warn line in the
+// server log is not. The section is always shown, so "no warnings" is a
+// visible green light rather than an absence to interpret.
+func statusWarnings(config *Configuration, cfg filter.CheckConfig, channelID string, exemptChannels int, locale string) []string {
+	var warnings []string
+	if !config.EnableBlocker {
+		warnings = append(warnings, i18n.T(locale, "cmd.warn_disabled"))
+	}
+	if cfg.Mode == filter.ModeWhitelist {
+		if len(cfg.AllowedExtensions) == 0 {
+			warnings = append(warnings, i18n.T(locale, "cmd.warn_empty_allowlist"))
+		}
+	} else if len(cfg.BlockedExtensions) == 0 {
+		warnings = append(warnings, i18n.T(locale, "cmd.warn_empty_denylist"))
+	}
+	if config.EnableDeepInspection && !config.BlockExecutables && !config.BlockScripts &&
+		!config.BlockOfficeMacros && !config.BlockHTML && !config.BlockArchives {
+		warnings = append(warnings, i18n.T(locale, "cmd.warn_deep_no_formats"))
+	}
+	if config.AllowSystemAdmins {
+		warnings = append(warnings, i18n.T(locale, "cmd.warn_admin_exempt"))
+	}
+	if exemptChannels > 0 {
+		warnings = append(warnings, i18n.T(locale, "cmd.warn_exempt_channels",
+			map[string]string{"count": strconv.Itoa(exemptChannels)}))
+	}
+	if channelID != "" {
+		if _, exempt := parseRawSet(config.ExemptChannelIDs)[channelID]; exempt {
+			warnings = append(warnings, i18n.T(locale, "cmd.warn_this_channel_exempt"))
+		}
+	}
+
+	lines := []string{i18n.T(locale, "cmd.warn_title")}
+	if len(warnings) == 0 {
+		return append(lines, i18n.T(locale, "cmd.warn_none"))
+	}
+	return append(lines, warnings...)
 }

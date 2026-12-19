@@ -67,5 +67,16 @@
   "reason.zip_inconsistent": "The ZIP archive's directory does not match its contents and cannot be verified. The upload was rejected.",
   "reason.encrypted_archive": "This archive contains encrypted content that cannot be inspected and has been blocked.",
   "reason.archive_too_large": "This archive exceeds the server's maximum file size and cannot be verified. The upload was rejected.",
-  "cmd.not_permitted": "⛔ This command is only available to system administrators."
+  "cmd.not_permitted": "⛔ This command is only available to system administrators.",
+  "reason.internal_error": "The file could not be checked because of an internal error. The upload was rejected as a precaution. Please contact a system administrator.",
+  "cmd.error_internal": "⚠️ Something went wrong inside File Blocker NG. The error was logged; upload blocking is still running.",
+  "cmd.warn_title": "**⚠️ Warnings**",
+  "cmd.warn_none": "- ✅ None. Blocking is active as configured above.",
+  "cmd.warn_disabled": "- 🔴 Blocking is turned OFF. Every upload is allowed, whatever the lists below say.",
+  "cmd.warn_empty_denylist": "- 🔴 The blocked-extensions list is empty, so no file is blocked by name. Paste the recommended list from the setting's help text, or switch to allowlist mode.",
+  "cmd.warn_empty_allowlist": "- 🔴 The allowed-extensions list is empty, so every upload is blocked by name. Add the extensions your users need.",
+  "cmd.warn_deep_no_formats": "- 🟠 Deep inspection is on but every format check is off, so file contents are not actually inspected.",
+  "cmd.warn_admin_exempt": "- 🟠 System administrators are exempt. To test blocking, upload from a regular user account, not an admin account.",
+  "cmd.warn_exempt_channels": "- 🟠 {{count}} channel(s) are exempt: uploads there skip all checks.",
+  "cmd.warn_this_channel_exempt": "- 🟠 This channel is exempt: uploads here skip all checks."
 }
