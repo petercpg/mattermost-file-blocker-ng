@@ -314,7 +314,7 @@ dist-all: check-i18n
 	for overlay in $(SETTINGS_OVERLAYS); do \
 		locale=$$(basename $$overlay .json | sed 's/^settings-//'); \
 		echo "Building $$locale bundle from $$overlay"; \
-		python3 build/i18n/localize_manifest.py --overlay $$overlay --output plugin.json || { status=1; break; }; \
+		python3 build/i18n/localize_manifest.py --manifest plugin.json.en.bak --overlay $$overlay --output plugin.json || { status=1; break; }; \
 		$(MAKE) dist BUNDLE_NAME=$(PLUGIN_ID)-$(PLUGIN_VERSION)-$$locale.tar.gz || { status=1; break; }; \
 		mv dist/$(PLUGIN_ID)-$(PLUGIN_VERSION)-$$locale.tar.gz dist-all-staging/ || { status=1; break; }; \
 	done; \
