@@ -1,0 +1,114 @@
+{
+  "header": "設定檔案副檔名規則與智慧格式檢查，防止未授權或惡意檔案上傳。",
+  "sections": {
+    "general": {
+      "title": "一般",
+      "subtitle": "開啟或關閉外掛。",
+      "settings": {
+        "EnableBlocker": {
+          "display_name": "啟用檔案封鎖:",
+          "help_text": "啟用後，外掛會攔截檔案上傳並套用過濾規則。"
+        }
+      }
+    },
+    "extension_filtering": {
+      "title": "副檔名過濾",
+      "subtitle": "決定允許哪些副檔名。頻道規則會取代單一頻道的這些設定。",
+      "settings": {
+        "FilterMode": {
+          "display_name": "過濾模式:",
+          "help_text": "選擇封鎖指定的副檔名（黑名單／拒絕清單），或只允許指定的副檔名（白名單／允許清單）。",
+          "options": {
+            "blacklist": "黑名單：封鎖指定的副檔名",
+            "whitelist": "白名單：只允許指定的副檔名"
+          }
+        },
+        "BlockedExtensions": {
+          "display_name": "封鎖的副檔名，黑名單模式:",
+          "help_text": "要封鎖的副檔名清單，以逗號分隔（不分大小寫，例如 exe, bat, cmd, sh, ps1, dll, lnk）。雙重副檔名（例如 .pdf.exe）會自動檢查。留空表示不以檔名封鎖任何檔案。要使用建議清單，複製貼上：exe, bat, cmd, sh, bash, ps1, psm1, dll, com, vbs, js, hta, scr, pif, reg, lnk, html, htm, docm, xlsm, pptm, jar, url, chm, svg。"
+        },
+        "AllowedExtensions": {
+          "display_name": "允許的副檔名，白名單模式:",
+          "help_text": "選擇白名單模式時允許的副檔名清單，以逗號分隔（例如 pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg）。未列出的副檔名一律拒絕。留空表示不以檔名允許任何檔案（白名單模式清單為空時，全部封鎖）。要使用建議清單，複製貼上：pdf, doc, docx, xls, xlsx, ppt, pptx, png, jpg, jpeg, gif, txt, zip。"
+        },
+        "ChannelRules": {
+          "display_name": "各頻道副檔名規則:",
+          "help_text": "JSON 物件，把頻道 ID 對應到該頻道自己的副檔名規則，例如 {\"<channel-id>\": {\"mode\": \"whitelist\", \"extensions\": [\"pdf\", \"png\"]}}。頻道規則會完全取代該頻道的全域模式與副檔名清單，不繼承全域清單。未列出的頻道繼續使用全域規則。在該頻道內用 /fileblocker status 查頻道 ID。損壞的項目會被忽略，該頻道改用全域規則；整個 JSON 損壞時，所有頻道規則都會被忽略。問題會以警告記錄在 log。"
+        }
+      }
+    },
+    "format_checks": {
+      "title": "智慧格式檢查",
+      "subtitle": "讀取檔案內容，攔截偽裝檔案。每個核取方塊控制一種格式。",
+      "settings": {
+        "EnableDeepInspection": {
+          "display_name": "智慧格式檢查，檢查檔案內容:",
+          "help_text": "讀取檔案內容，偵測偽裝的可執行檔、指令碼、巨集、HTML 釣魚頁面與非 ZIP 壓縮檔，即使改名為 .txt 或 .pdf 也一樣。流量成本：web／桌面上傳路徑只讀前 1 MB（指令碼與 HTML 只讀前 512 bytes）；可續傳上傳（session）路徑會從儲存空間抓取整個檔案，上限為伺服器的 MaxFileSize（預設 50 MB）。預設關閉：只啟用副檔名比對時，完全不讀取上傳檔案。"
+        },
+        "BlockExecutables": {
+          "display_name": "封鎖可執行檔內容:",
+          "help_text": "封鎖內容為可執行檔的檔案（Windows PE、Linux ELF、macOS Mach-O、Windows 捷徑），即使改名也一樣。僅在啟用智慧格式檢查時生效。取消勾選時，可執行檔內容不封鎖，不論是否偽裝。"
+        },
+        "BlockScripts": {
+          "display_name": "封鎖指令碼內容:",
+          "help_text": "封鎖前 512 bytes 含有指令碼 shebang 或 ClickFix 指令關鍵字（powershell、cmd.exe、certutil、mshta 等）的檔案。只掃描前 512 bytes，之後的內容由使用者自行負責。僅在啟用智慧格式檢查時生效。"
+        },
+        "BlockOfficeMacros": {
+          "display_name": "封鎖巨集內容:",
+          "help_text": "封鎖巨集內容：巨集格式（.docm、.dotm、.xlsm、.xlsb、.xltm、.xlam、.pptm、.potm、.ppam、.vsdm、.vssm、.vstm）以副檔名封鎖。含 vbaProject.bin 項目的 OOXML 檔案、含 _VBA_PROJECT stream 的舊版 OLE 檔案，以及 Basic/ 或 Scripts/ 之下的 ODF 項目，也會封鎖。"
+        },
+        "BlockHTML": {
+          "display_name": "封鎖 HTML 內容:",
+          "help_text": "封鎖前 512 bytes 看起來像 HTML 頁面（<html>、<!DOCTYPE html> 或 <script>）的檔案，即使改名為 .txt 也一樣。攔截 HTML 釣魚頁面。僅在啟用智慧格式檢查時生效。"
+        },
+        "BlockArchives": {
+          "display_name": "封鎖非 ZIP 壓縮檔內容:",
+          "help_text": "以 magic bytes 封鎖非 ZIP 壓縮檔（RAR、7z、CAB）。只封鎖，不解壓。ZIP 檔案不受影響；ZIP 請用「檢查 ZIP 壓縮檔內容」。僅在啟用智慧格式檢查時生效。"
+        }
+      }
+    },
+    "archive_inspection": {
+      "title": "壓縮檔檢查",
+      "subtitle": "ZIP 檔案與加密壓縮檔的規則。",
+      "settings": {
+        "InspectZipArchives": {
+          "display_name": "檢查 ZIP 壓縮檔內容:",
+          "help_text": "啟用後檢查 ZIP 上傳：項目名稱、項目內容（依上方格式檢查），以及 zip bomb 檢查（宣告的解壓總大小超過 1 GB，或整體壓縮比超過 100:1）。解壓工作量以伺服器的 MaxFileSize 為預算；超過預算的壓縮檔會被拒絕。沒有另外的大小上限：壓縮檔大小上限就是伺服器的 MaxFileSize。"
+        },
+        "BlockEncryptedArchives": {
+          "display_name": "封鎖加密壓縮檔:",
+          "help_text": "啟用後，封鎖含加密內容的壓縮檔：設定加密旗標的 ZIP 項目、含加密項目或加密標頭的 RAR 檔案，以及標頭使用 AES 加密的 7z 壓縮檔。加密內容無法檢查，所以任一加密項目就封鎖整個壓縮檔。副檔名檢查照常先執行。CAB 檔案沒有加密機制，不受影響。"
+        },
+        "MaxZipEntries": {
+          "display_name": "ZIP 項目數上限:",
+          "help_text": "ZIP 壓縮檔可宣告的項目數上限，逐個壓縮檔檢查（巢狀壓縮檔逐層檢查）。超過上限的壓縮檔在讀取項目之前就被拒絕。0 表示無上限。預設 1000。"
+        }
+      }
+    },
+    "exemptions": {
+      "title": "豁免",
+      "subtitle": "哪些人與哪些頻道略過所有檢查。",
+      "settings": {
+        "AllowSystemAdmins": {
+          "display_name": "豁免系統管理員:",
+          "help_text": "允許系統管理員略過檔案上傳限制。"
+        },
+        "ExemptChannelIDs": {
+          "display_name": "豁免頻道 ID:",
+          "help_text": "不執行檔案封鎖規則的 Mattermost 頻道 ID 清單，以逗號分隔（例如專用 IT 管理或測試頻道）。"
+        }
+      }
+    },
+    "messages": {
+      "title": "訊息",
+      "subtitle": "檔案被封鎖時，上傳者看到的訊息。",
+      "settings": {
+        "CustomRejectMessage": {
+          "display_name": "自訂拒絕訊息:",
+          "help_text": "選填。檔案上傳被封鎖時顯示給使用者的自訂訊息。留空自動使用使用者在地化語言的訊息（繁體中文／英文）。支援的 placeholder：{{filename}}、{{extension}}、{{reason}}。Zip bomb 拒絕一律使用專屬訊息，不用這個範本。",
+          "placeholder": "留空使用自動在地化訊息，或輸入自訂政策文字…"
+        }
+      }
+    }
+  }
+}

@@ -282,6 +282,61 @@ ifeq ($(PLUGIN_ID),com.mattermost.plugin-starter-template)
 	$(warning Consider editing plugin.json to configure your project with a unique plugin ID.)
 endif
 
+## Settings-page locales are discovered from build/i18n/settings-*.json
+## overlays: dropping in a new overlay file is all it takes to ship
+## another language bundle. English is the canonical manifest in the
+## repo and needs no overlay.
+SETTINGS_OVERLAYS := $(wildcard build/i18n/settings-*.json)
+
+## Validates every settings translation overlay against plugin.json.
+## Fails when a setting has no translation, so a release cannot silently
+## ship a mixed-language settings page.
+.PHONY: check-i18n
+check-i18n:
+	@for overlay in $(SETTINGS_OVERLAYS); do \
+		echo "Checking $$overlay"; \
+		python3 build/i18n/localize_manifest.py --overlay $$overlay --check || exit 1; \
+	done
+
+## Builds one bundle per settings-page language: English plus every
+## locale with an overlay in build/i18n/. The manifest has no locale
+## support for settings strings, so each language is generated from the
+## same codebase by localizing plugin.json in place for packaging, then
+## restoring it. All bundles share the plugin id and version; install
+## one, settings carry over if you switch.
+.PHONY: dist-all
+dist-all: check-i18n
+	rm -rf dist-all-staging && mkdir -p dist-all-staging
+	$(MAKE) dist BUNDLE_NAME=$(PLUGIN_ID)-$(PLUGIN_VERSION)-en.tar.gz
+	mv dist/$(PLUGIN_ID)-$(PLUGIN_VERSION)-en.tar.gz dist-all-staging/
+	cp plugin.json plugin.json.en.bak
+	@status=0; \
+	for overlay in $(SETTINGS_OVERLAYS); do \
+		locale=$$(basename $$overlay .json | sed 's/^settings-//'); \
+		echo "Building $$locale bundle from $$overlay"; \
+		python3 build/i18n/localize_manifest.py --manifest plugin.json.en.bak --overlay $$overlay --output plugin.json || { status=1; break; }; \
+		$(MAKE) dist BUNDLE_NAME=$(PLUGIN_ID)-$(PLUGIN_VERSION)-$$locale.tar.gz || { status=1; break; }; \
+		mv dist/$(PLUGIN_ID)-$(PLUGIN_VERSION)-$$locale.tar.gz dist-all-staging/ || { status=1; break; }; \
+	done; \
+	mv plugin.json.en.bak plugin.json; \
+	./build/bin/manifest apply; \
+	if [ $$status -eq 0 ]; then \
+		mkdir -p dist && mv dist-all-staging/*.tar.gz dist/ && ls -l dist/; \
+	fi; \
+	rm -rf dist-all-staging; \
+	exit $$status
+
+## Builds only the Traditional Chinese bundle.
+.PHONY: dist-zh
+dist-zh: check-i18n
+	cp plugin.json plugin.json.en.bak
+	python3 build/i18n/localize_manifest.py --output plugin.json
+	$(MAKE) dist BUNDLE_NAME=$(PLUGIN_ID)-$(PLUGIN_VERSION)-zh-TW.tar.gz; \
+	status=$$?; \
+	mv plugin.json.en.bak plugin.json; \
+	./build/bin/manifest apply; \
+	exit $$status
+
 ## Builds and installs the plugin to a server.
 .PHONY: deploy
 deploy: dist
