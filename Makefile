@@ -282,6 +282,28 @@ ifeq ($(PLUGIN_ID),com.mattermost.plugin-starter-template)
 	$(warning Consider editing plugin.json to configure your project with a unique plugin ID.)
 endif
 
+## Validates the zh-TW settings translation overlay against plugin.json.
+## Fails when a setting has no translation, so a release cannot silently
+## ship a mixed-language settings page.
+.PHONY: check-i18n
+check-i18n:
+	python3 build/i18n/localize_manifest.py --check
+
+## Builds the Traditional Chinese bundle. The manifest has no locale
+## support for settings strings, so each language ships its own bundle
+## generated from the same codebase: plugin.json is localized in place
+## for packaging, then restored. Both bundles share the plugin id and
+## version; install one, settings carry over if you switch.
+.PHONY: dist-zh
+dist-zh: check-i18n
+	cp plugin.json plugin.json.en.bak
+	python3 build/i18n/localize_manifest.py --output plugin.json
+	$(MAKE) dist BUNDLE_NAME=$(PLUGIN_ID)-$(PLUGIN_VERSION)-zh-TW.tar.gz; \
+	status=$$?; \
+	mv plugin.json.en.bak plugin.json; \
+	./build/bin/manifest apply; \
+	exit $$status
+
 ## Builds and installs the plugin to a server.
 .PHONY: deploy
 deploy: dist
