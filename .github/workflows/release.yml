@@ -86,9 +86,9 @@ jobs:
         run: |
           tag="${{ github.ref_name }}"
           lower="$(printf '%s' "$tag" | tr '[:upper:]' '[:lower:]')"
-          if [[ "$lower" == *dev* || "$lower" == *beta* ]]; then
+          if [[ "$lower" == *dev* || "$lower" == *alpha* || "$lower" == *beta* || "$lower" == *-rc* || "$lower" == *.rc* ]]; then
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
-            echo "Tag $tag is a pre-release (dev/beta)."
+            echo "Tag $tag is a pre-release (dev/alpha/beta/rc)."
           else
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
             echo "Tag $tag is a stable release."
